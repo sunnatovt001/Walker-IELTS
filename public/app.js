@@ -11,6 +11,9 @@ const paths = {
   reading: '<path d="M12 6a9 9 0 0 0-9-2v15a9 9 0 0 1 9 2 9 9 0 0 1 9-2V4a9 9 0 0 0-9 2Zm0 0v15"/>',
   writing: '<path d="m3 21 4-1 13-13-3-3L4 17l-1 4Zm11-14 3 3"/>',
   speaking: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
+  mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6m3 4 2-2"/>',
+  pricing: '<path d="M3 12V4h8l10 10-8 8L3 12Z"/><circle cx="8" cy="9" r="1"/>',
+  settings: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6"/>',
   logout: '<path d="M10 4H4v16h6m4-4 4-4-4-4m-6 4h10"/>',
   next: '<path d="m9 6 6 6-6 6"/>',
   arrow: '<path d="M4 12h15m-5-5 5 5-5 5"/>',
@@ -22,7 +25,7 @@ const paths = {
 const icon = (name, size = 19) => '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + paths[name] + '</svg>';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const brand = '<img class="brand" src="/walker-logo.png" width="568" height="255" alt="Walker IELTS">';
-const labels = { home: 'Dashboard', tasks: 'Assignments', students: 'Students', results: 'Results' };
+const labels = { home: 'Dashboard', tasks: 'Assignments', students: 'Students', results: 'Results', mocks: 'Mock Tests', pricing: 'Pricing', settings: 'Settings' };
 let user;
 let demo;
 let detailTrigger;
@@ -31,7 +34,7 @@ let resultFilters = {};
 let rosterPending = false;
 let confirmDialogClose;
 let closeReadingTools;
-const pathsByPage = { home: '/dashboard', tasks: '/assignments', students: '/students', results: '/results' };
+const pathsByPage = { home: '/dashboard', tasks: '/assignments', students: '/students', results: '/results', mocks: '/mock-tests', pricing: '/pricing', settings: '/settings' };
 const skillPath = kind => pathsByPage.tasks + (kind ? '/' + kind.toLowerCase() : '');
 
 function readRoute(path = location.pathname) {
@@ -44,6 +47,8 @@ function readRoute(path = location.pathname) {
   }
   const skill = kinds.find(kind => skillPath(kind) === normalized);
   if (skill) return { page: 'tasks', skill };
+  const mock = /^\/mock-tests\/(\d+)$/.exec(normalized);
+  if (mock) return { page: 'mocks', assignment: Number(mock[1]) };
   const assignment = /^\/assignments\/(\d+)$/.exec(normalized);
   if (assignment) return { page: 'tasks', assignment: Number(assignment[1]) };
   const student = /^\/students\/(\d+)$/.exec(normalized);
@@ -580,6 +585,62 @@ function bindStudentMenu() {
   sync();
 }
 
+function featurePage(title, description, content) {
+  return '<div class="student-feature"><header class="student-feature-intro"><h1>' + title +
+    '</h1><p>' + description + '</p></header>' + content + '</div>';
+}
+
+function mocks() {
+  const submissions = new Map(dashboard.submissions.map(row => [row.assignment, row]));
+  const modes = new Map((dashboard.readingAttempts || []).map(attempt => [attempt.assignment, attempt.mode]));
+  const cards = dashboard.assignments.filter(assignment => assignment.cd).map(assignment => {
+    const result = submissions.get(assignment.id);
+    const mode = modes.get(assignment.id);
+    const control = result
+      ? link('/results/' + assignment.id + '/' + user.id, 'Review answers', 'light', 'arrow')
+      : mode === 'practice'
+        ? link('/assignments/' + assignment.id, 'Continue practice', 'light', 'arrow')
+        : link('/mock-tests/' + assignment.id, mode === 'mock' ? 'Continue mock' : 'Open mock', 'accent', 'arrow');
+    return '<article class="workspace-panel student-feature-card">' + tile('reading', 'blue-soft') +
+      '<h2>' + esc(assignment.title) + '</h2><p class="student-feature-meta">Reading · 60 minutes · ' +
+      assignment.questions + ' questions</p><div class="student-feature-actions">' + control + '</div></article>';
+  }).join('');
+  return featurePage('Mock Tests', 'Take a timed CD Reading test. The timer keeps running if you leave. Each assignment has one scored attempt.',
+    cards ? '<div class="student-feature-grid">' + cards + '</div>' : '<section class="workspace-panel">' +
+    empty('Your teacher’s CD Reading assignments will appear here.') + '</section>');
+}
+
+function pricing() {
+  return featurePage('Pricing', 'Explore the practice options for your Walker IELTS account.',
+    '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('check', 'blue-soft') +
+    '<h2>Classroom access</h2><p class="student-feature-meta">Available with your student account</p>' +
+    '<ul><li>Teacher assignments and feedback</li><li>CD Reading practice and timed mocks</li><li>Scores and answer review</li></ul>' +
+    '<div class="student-feature-actions">' + link('/assignments', 'View assignments', 'light', 'arrow') + '</div></section>' +
+    '<section class="workspace-panel student-feature-card">' + tile('pricing', 'red-soft') +
+    '<h2>Pro Full Pack</h2><p class="student-feature-meta">Coming soon · Pricing to be announced</p>' +
+    '<ul><li>Listening, Reading, Writing and Speaking</li><li>Full computer-delivered practice pack</li></ul></section></div>');
+}
+
+function readingTextSize() {
+  try {
+    return localStorage.getItem('walker-reading-size-' + user.id) === 'large' ? 'large' : 'standard';
+  } catch {
+    return 'standard';
+  }
+}
+
+function settings() {
+  return featurePage('Settings', 'Manage your account and Reading display preferences.',
+    '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('students', 'blue-soft') +
+    '<h2>Account</h2><p class="student-feature-meta">' + esc(user.name) + '</p><div class="student-feature-actions">' +
+    action('logout', 'Sign out', 'light', 'logout') + '</div></section>' +
+    '<section class="workspace-panel student-feature-card">' + tile('reading', 'blue-soft') +
+    '<h2>Reading display</h2><form class="student-preferences"><label>Default text size<select name="reading-size">' +
+    '<option value="standard">Standard</option><option value="large"' + (readingTextSize() === 'large' ? ' selected' : '') +
+    '>Large</option></select></label><p class="help">Applies to CD Reading on this browser.</p>' +
+    '<button class="btn accent" type="submit">Save changes</button><p class="help" role="status"></p>' + errorLine + '</form></section></div>');
+}
+
 function render(route) {
   const { page } = route;
   if (page !== previousWorkspacePage) {
@@ -589,11 +650,11 @@ function render(route) {
   }
   if (route.assignment && history.state?.detail) route.skill = detailTrigger?.skill;
   const role = teacher() ? 'Teacher' : 'Student';
-  const navigation = ['home', 'tasks', ...(teacher() ? ['students'] : []), 'results'];
-  const unavailable = page === 'not-found' || (page === 'students' && !teacher());
+  const navigation = teacher() ? ['home', 'tasks', 'students', 'results'] : ['home', 'tasks', 'mocks', 'results', 'pricing', 'settings'];
+  const unavailable = page === 'not-found' || !navigation.includes(page);
   const title = unavailable ? 'Page not found' : labels[page];
   const view = unavailable ? () => '<div class="headline"><h1>Page not found</h1></div>' + link(pathsByPage.home, 'Back to dashboard')
-    : { home, tasks, students, results }[page];
+    : { home, tasks, students, results, mocks, pricing, settings }[page];
   document.title = title + ' | Walker IELTS';
   const nav = '<nav class="nav" aria-label="Workspace">' + navigation.map(item =>
     '<a href="' + pathsByPage[item] + '" data-route class="' + (item === page ? 'active' : '') + '"' +
@@ -620,6 +681,10 @@ function render(route) {
   if (!teacher()) bindStudentMenu();
   if (unavailable) return;
   if (page === 'results' && teacher()) bindTeacherResultFilters();
+  if (page === 'settings') bindForm(app, values => {
+    localStorage.setItem('walker-reading-size-' + user.id, values.get('reading-size'));
+    app.querySelector('.student-preferences [role=status]').textContent = 'Preferences saved.';
+  });
   const rosterFilters = app.querySelector('.teacher-roster-filters');
   function applyRosterFilter(pendingOnly) {
     rosterPending = pendingOnly;
@@ -638,7 +703,10 @@ function render(route) {
   });
   if (route.assignment) {
     const assignment = dashboard.assignments.find(item => item.id === route.assignment);
-    if (assignment) viewAssignment(assignment);
+    if (page === 'mocks' && assignment?.cd) {
+      const result = dashboard.submissions.find(row => row.assignment === assignment.id);
+      openCdReading(assignment, result, 'mock');
+    } else if (page === 'tasks' && assignment) viewAssignment(assignment);
     else openModal('Assignment not found', '');
   }
   if (route.student) studentProgress(route.student);
@@ -1176,7 +1244,7 @@ function bindReadingHighlights(form) {
   return hide;
 }
 
-function openCdReading(assignment, result) {
+function openCdReading(assignment, result, mode = 'practice') {
   const checks = result ? new Map((result.checks || []).map(check => [check.number, check])) : null;
   const summary = result ? '<div class="notice cd-score" role="status"><strong>Submitted score</strong><span>' +
     esc(score(result, assignment)) + (result.band === null ? '' : ' · ' + result.raw + ' / ' + assignment.questions) +
@@ -1272,7 +1340,10 @@ function openCdReading(assignment, result) {
     const row = event.target.closest('[data-question]');
     if (row) setCurrent(row.dataset.question);
   });
-  form.querySelector('[name=text-size]').onchange = event => form.classList.toggle('cd-large', event.target.value === 'large');
+  const size = form.querySelector('[name=text-size]');
+  size.value = readingTextSize();
+  form.classList.toggle('cd-large', size.value === 'large');
+  size.onchange = () => form.classList.toggle('cd-large', size.value === 'large');
 
   function updateNumbers(answers) {
     const answered = button => result ? checks.get(Number(button.dataset.cdNumber))?.answer : answers[Number(button.dataset.answerIndex)];
@@ -1287,10 +1358,10 @@ function openCdReading(assignment, result) {
     });
   }
   updateNumbers([]);
-  if (!result) startReadingTimer(form, assignment, answerCount, updateNumbers);
+  if (!result) startReadingTimer(form, assignment, answerCount, updateNumbers, mode);
 }
 
-function startReadingTimer(form, assignment, answerCount, updateNumbers) {
+function startReadingTimer(form, assignment, answerCount, updateNumbers, mode) {
   const endpoint = 'assignments/' + assignment.id;
   const pause = form.querySelector('[data-reading-pause]');
   const clock = form.querySelector('[data-reading-time]');
@@ -1300,7 +1371,7 @@ function startReadingTimer(form, assignment, answerCount, updateNumbers) {
   const protectedAreas = form.querySelectorAll('.cd-jump,.cd-tools,.cd-navigation,.cd-part,.cd-highlight-palette');
   let state;
   let deadline;
-  let busy = false;
+  let busy = true;
   let expiredSubmissionStarted = false;
   let saveQueue = Promise.resolve();
   const active = () => form.isConnected && modal.open;
@@ -1327,10 +1398,13 @@ function startReadingTimer(form, assignment, answerCount, updateNumbers) {
     form.classList.toggle('cd-timer-paused', Boolean(state?.paused));
     form.classList.toggle('cd-timer-idle', !state);
     for (const area of protectedAreas) area.inert = !state || busy || state.paused || remaining === 0;
-    pause.textContent = !state ? 'Start or reopen test' : state.paused ? 'Resume' : 'Pause';
+    const mock = (state?.mode || mode) === 'mock';
+    pause.hidden = Boolean(state && mock);
+    pause.textContent = !state ? (mock ? 'Start mock' : 'Start or reopen test') : state.paused ? 'Resume' : 'Pause';
     pause.disabled = busy || remaining === 0;
     submit.disabled = busy || !state || Boolean(state.paused);
-    const message = !state ? 'The timer runs until you pause or submit.' : state.paused ? 'Test paused. Resume to continue.' : remaining === 0 ? 'Time is up.' : '';
+    const message = remaining === 0 ? 'Time is up.' : state?.paused ? 'Test paused. Resume to continue.'
+      : mock ? 'Mock mode · The timer cannot be paused.' : !state ? 'The timer runs until you pause or submit.' : '';
     if (status.textContent !== message) status.textContent = message;
     submit.textContent = remaining === 0 ? 'Submit saved answers' : 'Submit assignment';
     if (remaining === 0 && !busy && !expiredSubmissionStarted) {
@@ -1357,23 +1431,42 @@ function startReadingTimer(form, assignment, answerCount, updateNumbers) {
     else clearInterval(interval);
   }, 250);
   draw();
-  confirmDialogClose = () => !busy && (!state || state.paused || window.confirm('The timer will keep running. To stop it, cancel and select Pause. Leave the test?'));
+  confirmDialogClose = () => !busy && (!state || state.paused || window.confirm(state.mode === 'mock'
+    ? 'The mock timer will keep running. Leave the test?'
+    : 'The timer will keep running. To stop it, cancel and select Pause. Leave the test?'));
+
+  function restoreAnswers(next) {
+    useState(next);
+    next.answers.slice(0, answerCount).forEach((value, index) => {
+      for (const field of form.querySelectorAll('[name=cd-answer-' + index + ']')) {
+        if (field.type === 'radio') field.checked = field.value === value;
+        else field.value = value;
+      }
+    });
+    updateProgress();
+  }
+
+  async function loadAttempt() {
+    try {
+      const { attempt } = await api(endpoint + '/timer', { action: 'status' });
+      if (active() && attempt) restoreAnswers(attempt);
+    } catch (error) {
+      if (active()) showError(error, modal);
+    } finally {
+      busy = false;
+      if (active()) draw();
+    }
+  }
+
   async function start() {
     busy = true;
     draw();
     try {
-      const next = await api(endpoint + '/timer', { action: 'start' });
+      const next = await api(endpoint + '/timer', { action: 'start', mode });
       if (!active()) return;
-      useState(next);
       dashboard.startedAssignment = assignment.id;
-      next.answers.slice(0, answerCount).forEach((value, index) => {
-        const fields = [...form.querySelectorAll('[name=cd-answer-' + index + ']')];
-        for (const field of fields) {
-          if (field.type === 'radio') field.checked = field.value === value;
-          else field.value = value;
-        }
-      });
-      updateProgress();
+      dashboard.readingAttempts = [...(dashboard.readingAttempts || []), { assignment: assignment.id, mode: next.mode }];
+      restoreAnswers(next);
     } catch (error) {
       if (active()) showError(error, modal);
     } finally {
@@ -1403,8 +1496,9 @@ function startReadingTimer(form, assignment, answerCount, updateNumbers) {
       saving = false;
     })();
   });
+  loadAttempt();
   pause.onclick = async () => {
-    if (busy) return;
+    if (busy || state?.mode === 'mock') return;
     if (!state) return start();
     const next = state.paused ? { action: 'resume' } : { action: 'pause', answers: answers() };
     busy = true;

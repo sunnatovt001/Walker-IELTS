@@ -71,6 +71,11 @@ const schema = `
     deadline INTEGER, remaining INTEGER NOT NULL, answers TEXT NOT NULL,
     PRIMARY KEY(assignment, student)
   );
+  CREATE TABLE IF NOT EXISTS reading_mock_attempts (
+    assignment INTEGER NOT NULL, student INTEGER NOT NULL,
+    PRIMARY KEY(assignment, student),
+    FOREIGN KEY(assignment, student) REFERENCES reading_attempts(assignment, student) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS submissions (
     assignment INTEGER REFERENCES assignments(id), student INTEGER REFERENCES users(id),
     response TEXT NOT NULL, audio BLOB, audio_type TEXT, raw INTEGER, band REAL,
@@ -382,6 +387,24 @@ function answerReview(submission, assignment) {
 }
 
 const readingDuration = 60 * 60 * 1000;
+const isMockAttemptSql = `EXISTS (SELECT 1 FROM reading_mock_attempts mock
+  WHERE mock.assignment=reading_attempts.assignment AND mock.student=reading_attempts.student)`;
+
+function readingAttemptState(attempt) {
+  return {
+    mode: attempt.mock ? 'mock' : 'practice',
+    paused: attempt.deadline === null,
+    remaining: Math.max(0, attempt.deadline === null ? attempt.remaining : attempt.deadline - Date.now())
+  };
+}
+
+const getReadingAttempt = (id, student) => get('SELECT *, ' + isMockAttemptSql + ' AS mock FROM reading_attempts WHERE assignment=? AND student=?', id, student);
+
+function readingAttemptPayload(attempt, count) {
+  const answers = JSON.parse(attempt.answers);
+  if (answers.length !== count) fail(409, 'Your saved attempt no longer matches this test. Ask your teacher for help.');
+  return { ...readingAttemptState(attempt), answers };
+}
 
 function validateAnswers(answers, count) {
   if (!Array.isArray(answers) || answers.length !== count ||
@@ -397,25 +420,47 @@ async function readingTimer(user, assignment, form) {
   const now = Date.now();
   const count = JSON.parse(assignment.keys).length;
   if (await get('SELECT 1 FROM submissions WHERE assignment=? AND student=?', id, student)) fail(409, 'This assignment is already submitted.');
+  if (form.action === 'status') {
+    const attempt = await getReadingAttempt(id, student);
+    return { attempt: attempt ? readingAttemptPayload(attempt, count) : null };
+  }
   if (form.action === 'start') {
-    await run('INSERT OR IGNORE INTO reading_attempts VALUES (?,?,?,?,?)', id, student, now + readingDuration, readingDuration,
-      JSON.stringify(Array(count).fill('')));
+    if (form.mode !== undefined && !['practice', 'mock'].includes(form.mode)) fail(400, 'Choose Practice or Mock mode.');
+    const start = {
+      sql: `INSERT OR IGNORE INTO reading_attempts (assignment,student,deadline,remaining,answers)
+        SELECT id,?,?,?,? FROM assignments WHERE id=? AND teacher=? AND kind=? AND level=? AND keys=? AND prompt=?
+        AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=assignments.id AND student=?)`,
+      args: [student, now + readingDuration, readingDuration, JSON.stringify(Array(count).fill('')),
+        id, user.teacher, assignment.kind, assignment.level, assignment.keys, assignment.prompt, student]
+    };
+    if (form.mode === 'mock') {
+      // The second statement creates a marker only if this transaction created the attempt.
+      await db.batch([
+        start,
+        { sql: 'INSERT INTO reading_mock_attempts (assignment,student) SELECT ?,? WHERE changes()=1', args: [id, student] }
+      ], 'write');
+    } else await db.execute(start);
   } else if (form.action === 'resume') {
-    await run('UPDATE reading_attempts SET deadline=?+remaining WHERE assignment=? AND student=? AND deadline IS NULL AND remaining>0', now, id, student);
+    await run('UPDATE reading_attempts SET deadline=?+remaining WHERE assignment=? AND student=? AND deadline IS NULL AND remaining>0 AND NOT ' + isMockAttemptSql,
+      now, id, student);
   } else if (form.action === 'save' || form.action === 'pause') {
     validateAnswers(form.answers, count);
     const answers = JSON.stringify(form.answers);
     if (form.action === 'pause') {
-      await run('UPDATE reading_attempts SET remaining=deadline-?,deadline=NULL,answers=? WHERE assignment=? AND student=? AND deadline>?',
+      await run('UPDATE reading_attempts SET remaining=deadline-?,deadline=NULL,answers=? WHERE assignment=? AND student=? AND deadline>? AND NOT ' + isMockAttemptSql,
         now, answers, id, student, now);
     } else {
       await run('UPDATE reading_attempts SET answers=? WHERE assignment=? AND student=? AND deadline>?', answers, id, student, now);
     }
   } else fail(400, 'Unknown timer action.');
-  const attempt = await get('SELECT * FROM reading_attempts WHERE assignment=? AND student=?', id, student);
-  if (!attempt) fail(409, 'Open the test to start the timer.');
-  return { paused: attempt.deadline === null, remaining: Math.max(0, attempt.deadline === null ? attempt.remaining : attempt.deadline - Date.now()),
-    answers: JSON.parse(attempt.answers) };
+  const attempt = await getReadingAttempt(id, student);
+  if (!attempt) fail(409, form.action === 'start' ? 'The test changed or was submitted. Refresh and try again.' : 'Open the test to start the timer.');
+  const result = readingAttemptPayload(attempt, count);
+  if (form.action === 'start' && form.mode !== undefined && form.mode !== result.mode) {
+    fail(409, 'This attempt is already in ' + result.mode + ' mode.');
+  }
+  if (attempt.mock && ['pause', 'resume'].includes(form.action)) fail(409, 'Mock tests cannot be paused or resumed.');
+  return result;
 }
 
 async function handleAdmin(req, res, path) {
@@ -511,10 +556,11 @@ async function handleAdmin(req, res, path) {
     }
     const results = await db.batch([
       { sql: 'DELETE FROM submissions WHERE assignment IN (SELECT id FROM assignments WHERE id=? AND teacher=?)', args: [id, owner.id] },
+      { sql: 'DELETE FROM reading_mock_attempts WHERE assignment IN (SELECT id FROM assignments WHERE id=? AND teacher=?)', args: [id, owner.id] },
       { sql: 'DELETE FROM reading_attempts WHERE assignment IN (SELECT id FROM assignments WHERE id=? AND teacher=?)', args: [id, owner.id] },
       { sql: 'DELETE FROM assignments WHERE id=? AND teacher=?', args: [id, owner.id] }
     ], 'write');
-    if (!results[2].rowsAffected) fail(404, 'Assignment not found.');
+    if (!results.at(-1).rowsAffected) fail(404, 'Assignment not found.');
     return send(res, {});
   }
   fail(404, 'Page not found.');
@@ -531,7 +577,7 @@ export async function handler(req, res) {
       : url.pathname;
     const post = req.method === 'POST';
     if (post && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) fail(415, 'Send a JSON request.');
-    const pageRoute = /^\/(?:admin|login|dashboard|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(path);
+    const pageRoute = /^\/(?:admin|login|dashboard|pricing|settings|mock-tests(?:\/\d+)?|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(path);
     const asset = publicFiles[pageRoute ? '/' : path];
     if (req.method === 'GET' && Array.isArray(asset)) {
       const [name, contentType] = asset;
@@ -612,13 +658,17 @@ export async function handler(req, res) {
         : await all('SELECT ' + submissionColumns + ' FROM submissions WHERE student=? ORDER BY submitted DESC', user.id);
       const byAssignment = new Map(assignments.map(assignment => [assignment.id, assignment]));
       const results = submissions.map(submission => answerReview(submission, byAssignment.get(submission.assignment)));
-      const started = isTeacher ? null : await get(`SELECT attempt.assignment
+      const readingAttempts = (isTeacher ? [] : await all(`SELECT attempt.assignment, attempt.deadline, attempt.remaining,
+          EXISTS (SELECT 1 FROM reading_mock_attempts mock
+                  WHERE mock.assignment=attempt.assignment AND mock.student=attempt.student) AS mock
         FROM reading_attempts attempt JOIN assignments a ON a.id=attempt.assignment
-        WHERE attempt.student=? AND a.teacher=? AND (attempt.deadline IS NULL OR attempt.deadline>?)
+        WHERE attempt.student=? AND a.teacher=?
           AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.student=attempt.student AND s.assignment=attempt.assignment)
-        ORDER BY attempt.deadline DESC, attempt.assignment DESC LIMIT 1`, user.id, user.teacher, Date.now());
+        ORDER BY attempt.deadline DESC, attempt.assignment DESC`, user.id, user.teacher))
+        .map(attempt => ({ assignment: attempt.assignment, ...readingAttemptState(attempt) }));
+      const started = readingAttempts.find(attempt => attempt.paused || attempt.remaining > 0);
       return send(res, { assignments: isTeacher ? assignments : assignments.map(({ keys, ...assignment }) => assignment),
-        students, submissions: results, startedAssignment: started?.assignment ?? null });
+        students, submissions: results, startedAssignment: started?.assignment ?? null, readingAttempts });
     }
     if (path === '/api/invitations' && post) {
       requireTeacher(user);
