@@ -66,6 +66,8 @@ function showRoute() {
   if (modal.open) modal.close();
   stopLandingScroll?.();
   stopLandingScroll = undefined;
+  stopStudentMenu?.();
+  stopStudentMenu = undefined;
   if (route.page === 'admin') {
     loadAdmin();
     return;
@@ -100,6 +102,7 @@ function showRoute() {
 }
 let dashboard;
 let stopLandingScroll;
+let stopStudentMenu;
 let maxUpload = 10 * 1024 * 1024;
 
 async function api(path, values) {
@@ -353,13 +356,35 @@ const assignmentDate = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
 });
 
+function studentDashboard() {
+  const submitted = new Set(dashboard.submissions.map(row => row.assignment));
+  const open = dashboard.assignments.filter(assignment => !submitted.has(assignment.id));
+  const started = open.find(assignment => assignment.id === dashboard.startedAssignment);
+  const due = open.filter(assignment => assignment.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 3);
+  const recent = dashboard.submissions.slice(0, 3);
+  return '<div class="student-overview"><header class="student-dashboard-title"><h1>Dashboard</h1></header>' +
+    '<section class="student-continue"><div>' + (started ? '<p class="eyebrow">Continue practice</p>' : '') +
+    '<h2>' + (started ? esc(started.title) : 'Start practising') + '</h2>' +
+    (started ? '' : '<p>Choose a task and start practising.</p>') +
+    (started ? link('/assignments/' + started.id, 'Resume', 'accent', 'arrow') :
+      link('/assignments', 'View assignments', 'accent', 'arrow')) + '</div></section>' +
+    '<section class="workspace-panel student-due"><div class="workspace-panel-heading"><h2>Due next</h2>' +
+    link('/assignments', 'View assignments', 'light', 'next') + '</div>' +
+    (due.length ? due.map(assignmentRow).join('') : empty('No upcoming assignments with a due date.')) + '</section>' +
+    '<nav class="student-skill-grid" aria-label="Skills">' + kinds.map(kind =>
+      '<a href="' + skillPath(kind) + '" data-route>' + tile(kind.toLowerCase(), 'blue-soft') +
+      '<strong>' + kind + '</strong>' + icon('next', 16) + '</a>').join('') + '</nav>' +
+    '<section class="workspace-panel student-recent"><div class="workspace-panel-heading"><h2>Recent results</h2>' +
+    (recent.length ? link('/results', 'View all', 'light', 'next') : '') + '</div>' +
+    (recent.length ? recent.map(resultRow).join('') : empty('No submissions yet.')) + '</section></div>';
+}
+
 function home() {
-  const isTeacher = teacher();
+  if (!teacher()) return studentDashboard();
   const pending = dashboard.submissions.filter(s => s.raw === null && s.band === null);
-  const activity = isTeacher ? pending : dashboard.submissions.filter(s => !pending.includes(s));
   const assignments = dashboard.assignments.slice(0, 4);
-  const recent = '<section class="workspace-panel"><div class="workspace-panel-heading"><h2>' +
-    (isTeacher ? 'Recent assignments' : 'My assignments') + '</h2>' + link('/assignments', 'View all', 'light', 'arrow') + '</div>' +
+  const recent = '<section class="workspace-panel"><div class="workspace-panel-heading"><h2>Recent assignments</h2>' +
+    link('/assignments', 'View all', 'light', 'arrow') + '</div>' +
     (assignments.length ? '<table class="workspace-table"><thead><tr><th scope="col">Assignment</th><th scope="col">Skill</th>' +
       '<th scope="col">Due date</th><th scope="col"><span class="workspace-visually-hidden">Action</span></th></tr></thead><tbody>' +
       assignments.map(a => '<tr><th scope="row"><span class="workspace-assignment-name">' + tile(a.kind.toLowerCase()) +
@@ -368,24 +393,19 @@ function home() {
         (a.due && Number.isFinite(Date.parse(a.due)) ? assignmentDate.format(new Date(a.due)) : '—') + '</td><td>' +
         link('/assignments/' + a.id, 'Open', 'light') + '</td></tr>').join('') + '</tbody></table>' :
       empty('No assignments yet.')) + '</section>';
-  const review = '<section class="workspace-panel workspace-activity"><div class="workspace-panel-heading"><h2>' +
-    (isTeacher ? 'Review queue' : 'Recent results') + '</h2>' +
-    (activity.length ? link('/results', 'View all', 'light', 'arrow') : '') + '</div>' +
-    (activity.length ? activity.slice(0, 3).map(resultRow).join('') :
-      '<div class="workspace-empty">' + tile(isTeacher ? 'clock' : 'results', isTeacher ? 'red-soft' : 'blue-soft') +
-      '<div><strong>' + (isTeacher ? 'You’re all caught up' : 'No results yet') + '</strong><p>' +
-      (isTeacher ? 'No submissions to review.' : 'Your results will appear here after your assignments are scored.') +
-      '</p></div></div>') + '</section>';
-  return '<section class="workspace-hero"><h1>' + (isTeacher ? 'Teacher dashboard' : 'Student workspace') +
-    '</h1><p>' + (isTeacher ? 'Assign, monitor, and review IELTS work for your students.' :
-      'Access your IELTS assignments, track submissions, and view your results.') + '</p>' +
-    (isTeacher ? link('/admin', 'Manage assignments', 'accent', 'arrow') : link('/assignments', 'View assignments', 'accent', 'arrow')) +
+  const review = '<section class="workspace-panel workspace-activity"><div class="workspace-panel-heading"><h2>Review queue</h2>' +
+    (pending.length ? link('/results', 'View all', 'light', 'arrow') : '') + '</div>' +
+    (pending.length ? pending.slice(0, 3).map(resultRow).join('') :
+      '<div class="workspace-empty">' + tile('clock', 'red-soft') +
+      '<div><strong>You’re all caught up</strong><p>No submissions to review.</p></div></div>') + '</section>';
+  return '<section class="workspace-hero"><h1>Teacher dashboard</h1>' +
+    '<p>Assign, monitor, and review IELTS work for your students.</p>' +
+    link('/admin', 'Manage assignments', 'accent', 'arrow') +
     '</section><section class="stats workspace-stats" aria-label="Overview">' +
     stat('Assignments', dashboard.assignments.length, 'tasks', 'blue-soft') +
-    (isTeacher ? stat('Students', dashboard.students.length, 'students', 'blue-rich') :
-      stat('Submitted', dashboard.submissions.length, 'check', 'blue-rich')) +
+    stat('Students', dashboard.students.length, 'students', 'blue-rich') +
     stat('Pending review', pending.length, 'clock', 'red-soft') + '</section>' +
-    '<div class="workspace-grid"><div class="workspace-column">' + (isTeacher ? review + recent : recent + review) + '</div>' +
+    '<div class="workspace-grid"><div class="workspace-column">' + review + recent + '</div>' +
     '<section class="workspace-panel"><div class="workspace-panel-heading"><h2>IELTS skills</h2></div><div class="workspace-skills">' + kinds.map(kind => {
       const count = dashboard.assignments.filter(a => a.kind === kind).length;
       return '<a href="' + skillPath(kind) + '" data-route>' + tile(kind.toLowerCase()) + '<span><strong>' +
@@ -511,6 +531,55 @@ function bindTeacherResultFilters() {
   applyFilters();
 }
 
+function bindStudentMenu() {
+  const shell = app.querySelector('.student-shell');
+  const sidebar = shell.querySelector('.student-sidebar');
+  const toggle = shell.querySelector('[aria-controls="student-sidebar"]');
+  const scrim = shell.querySelector('.student-scrim');
+  const close = sidebar.querySelector('.student-menu-close');
+  const main = shell.querySelector('.workspace-body');
+  const narrow = matchMedia('(max-width:800px)');
+  function setOpen(open, restore = false) {
+    shell.classList.toggle('student-menu-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Close workspace menu' : 'Open workspace menu');
+    main.inert = open;
+    toggle.inert = open;
+    sidebar.inert = narrow.matches && !open;
+    if (open) {
+      sidebar.setAttribute('role', 'dialog');
+      sidebar.setAttribute('aria-modal', 'true');
+      (sidebar.querySelector('[aria-current]') || close).focus();
+    } else {
+      sidebar.removeAttribute('role');
+      sidebar.removeAttribute('aria-modal');
+      if (restore && narrow.matches) toggle.focus();
+    }
+  }
+  toggle.onclick = () => setOpen(toggle.getAttribute('aria-expanded') !== 'true', true);
+  close.onclick = scrim.onclick = () => setOpen(false, true);
+  sidebar.addEventListener('keydown', event => {
+    if (toggle.getAttribute('aria-expanded') !== 'true') return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false, true);
+    }
+    if (event.key === 'Tab') {
+      const controls = sidebar.querySelectorAll('button, a');
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  });
+  const sync = () => setOpen(false);
+  narrow.addEventListener('change', sync);
+  stopStudentMenu = () => narrow.removeEventListener('change', sync);
+  sync();
+}
+
 function render(route) {
   const { page } = route;
   if (page !== previousWorkspacePage) {
@@ -534,14 +603,21 @@ function render(route) {
   const teacherSidebar = '<aside class="sidebar">' + brand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
     '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) +
     '</div><div><strong>' + esc(user.name) + '</strong><small>Teacher</small></div>' + signOut + '</div></div></aside>';
-  const studentHeader = '<header class="student-header"><div class="student-brand">' + brand + roleBadge +
-    '</div>' + nav + signOut + '</header>';
+  const studentSidebar = '<header class="student-mobile-bar">' + brand +
+    '<button type="button" class="btn light student-menu-toggle" aria-controls="student-sidebar" aria-expanded="false" aria-label="Open workspace menu">' +
+    '<span aria-hidden="true">☰</span></button></header>' +
+    '<button type="button" class="student-scrim" aria-label="Close workspace menu backdrop" tabindex="-1"></button>' +
+    '<aside class="student-sidebar" id="student-sidebar" aria-label="Workspace menu"><div class="student-sidebar-head">' + brand +
+    '<button type="button" class="btn student-menu-close" aria-label="Close workspace menu">' + icon('close', 18) + '</button></div>' + nav +
+    '<div class="student-account"><span class="avatar">' + initials(user.name) + '</span><strong>' +
+    esc(user.name) + '</strong>' + signOut + '</div></aside>';
   const breadcrumb = '<header class="top"><div class="crumb">Workspace ' + icon('next', 13) + '<strong>' + title +
     '</strong></div></header>';
-  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + '">' +
-    (teacher() ? teacherSidebar : studentHeader) + '<div class="workspace-body">' +
+  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (teacher() ? '' : ' student-shell') + '">' +
+    (teacher() ? teacherSidebar : studentSidebar) + '<div class="workspace-body">' +
     (page === 'home' || (teacher() && !unavailable) ? '' : breadcrumb) + '<main class="content' + (page === 'home' || (teacher() && !unavailable) ? ' workspace-dashboard' : '') +
     '">' + view(route) + errorLine + '</main></div></div>';
+  if (!teacher()) bindStudentMenu();
   if (unavailable) return;
   if (page === 'results' && teacher()) bindTeacherResultFilters();
   const rosterFilters = app.querySelector('.teacher-roster-filters');
@@ -1289,6 +1365,7 @@ function startReadingTimer(form, assignment, answerCount, updateNumbers) {
       const next = await api(endpoint + '/timer', { action: 'start' });
       if (!active()) return;
       useState(next);
+      dashboard.startedAssignment = assignment.id;
       next.answers.slice(0, answerCount).forEach((value, index) => {
         const fields = [...form.querySelectorAll('[name=cd-answer-' + index + ']')];
         for (const field of fields) {

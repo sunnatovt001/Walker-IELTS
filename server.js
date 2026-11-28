@@ -612,7 +612,13 @@ export async function handler(req, res) {
         : await all('SELECT ' + submissionColumns + ' FROM submissions WHERE student=? ORDER BY submitted DESC', user.id);
       const byAssignment = new Map(assignments.map(assignment => [assignment.id, assignment]));
       const results = submissions.map(submission => answerReview(submission, byAssignment.get(submission.assignment)));
-      return send(res, { assignments: isTeacher ? assignments : assignments.map(({ keys, ...assignment }) => assignment), students, submissions: results });
+      const started = isTeacher ? null : await get(`SELECT attempt.assignment
+        FROM reading_attempts attempt JOIN assignments a ON a.id=attempt.assignment
+        WHERE attempt.student=? AND a.teacher=? AND (attempt.deadline IS NULL OR attempt.deadline>?)
+          AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.student=attempt.student AND s.assignment=attempt.assignment)
+        ORDER BY attempt.deadline DESC, attempt.assignment DESC LIMIT 1`, user.id, user.teacher, Date.now());
+      return send(res, { assignments: isTeacher ? assignments : assignments.map(({ keys, ...assignment }) => assignment),
+        students, submissions: results, startedAssignment: started?.assignment ?? null });
     }
     if (path === '/api/invitations' && post) {
       requireTeacher(user);

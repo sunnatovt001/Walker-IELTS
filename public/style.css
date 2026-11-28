@@ -656,3 +656,187 @@ dialog.cd-exam{
   .cd-number{min-height:35px;min-width:34px}
   .cd-highlight-palette button{width:38px;height:38px}
 }
+
+/* Student workspace */
+.student-shell{
+  --student-paper:#fbf6ef;
+  --student-card:#fffdf9;
+  --student-line:#cad8e5;
+  display:grid;
+  grid-template-columns:clamp(190px,17vw,235px) minmax(0,1fr);
+  background:var(--student-paper);
+}
+.student-sidebar{
+  position:sticky;
+  top:0;
+  display:flex;
+  flex-direction:column;
+  gap:24px;
+  height:100dvh;
+  padding:24px 14px 16px;
+  overflow:auto;
+  background:#0a2036;
+  color:white;
+}
+.student-sidebar .brand{width:min(152px,100%);margin-inline:8px}
+.student-sidebar .nav{display:grid;gap:5px}
+.student-sidebar .nav a{width:100%;min-height:44px;padding:10px 12px;color:#edf4fc}
+.student-sidebar .nav a.active{background:#bb1534;color:#fff}
+.student-sidebar :is(a,button):focus-visible{outline-color:#ffc8d3;outline-offset:2px}
+.student-account{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-block-start:auto;
+  padding:14px 2px 0;
+  border-top:1px solid #466077;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.student-account .logout{flex:none;min-width:40px;min-height:40px;justify-content:center;color:#edf4fc}
+.student-mobile-bar,.student-scrim{display:none}
+.student-overview{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);
+  grid-template-areas:"title title" "continue continue" "skills skills" "due recent";
+  align-items:start;
+  gap:clamp(14px,1.6vw,22px);
+}
+.student-dashboard-title{grid-area:title}
+.student-dashboard-title h1{font-size:clamp(28px,4vw,50px);line-height:1.08;letter-spacing:-.055em}
+.student-dashboard-title p{margin-top:5px;color:var(--muted)}
+.student-continue{
+  grid-area:continue;
+  position:relative;
+  isolation:isolate;
+  display:grid;
+  justify-items:start;
+  align-content:center;
+  gap:8px;
+  min-height:210px;
+  padding:clamp(20px,3vw,36px);
+  padding-inline-end:40%;
+  overflow:hidden;
+  border:1px solid var(--student-line);
+  border-radius:16px;
+  background:var(--student-card);
+}
+.student-continue::before{
+  content:"";
+  position:absolute;
+  z-index:-1;
+  inset:0 0 0 55%;
+  background:url("/student-desk.webp") 78% center/cover no-repeat;
+  clip-path:polygon(13% 0,100% 0,100% 100%,0 100%);
+}
+.student-continue h2{font-size:clamp(22px,3vw,37px);line-height:1.12;letter-spacing:-.045em;overflow-wrap:anywhere}
+.student-continue p{color:#405575;overflow-wrap:anywhere}
+.student-continue .btn{margin-top:8px;min-height:44px;padding-inline:20px}
+.student-continue .eyebrow{color:#1c5187;letter-spacing:.085em}
+.student-skill-grid{
+  grid-area:skills;
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:clamp(8px,1.2vw,16px);
+}
+.student-skill-grid a{
+  display:flex;
+  align-items:center;
+  min-height:56px;
+  gap:9px;
+  padding:9px 11px;
+  border:1px solid var(--student-line);
+  border-radius:12px;
+  background:var(--student-card);
+  color:var(--ink);
+  text-decoration:none;
+  font-weight:750;
+}
+.student-skill-grid a:hover{border-color:#889eb9;background:#f0f5fb}
+.student-skill-grid a > svg:last-child{margin-inline-start:auto}
+.student-due{grid-area:due}
+.student-recent{grid-area:recent}
+.student-overview .workspace-panel{background:var(--student-card);border-color:var(--student-line)}
+.student-overview .workspace-panel-heading{margin-bottom:4px}
+.student-overview .row{padding-inline:0}
+.student-overview .row .btn{flex:none}
+.student-overview .empty{padding:12px 0 3px}
+
+@media(max-width:1000px){
+  .student-overview{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"title" "continue" "skills" "due" "recent";
+  }
+  .student-skill-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+  .student-shell{display:block}
+  .student-mobile-bar{
+    position:sticky;
+    z-index:3;
+    top:0;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    min-height:62px;
+    padding:8px 16px;
+    background:#0a2036;
+    color:#fff;
+  }
+  .student-mobile-bar .brand{width:124px}
+  .student-mobile-bar button{
+    display:grid;
+    place-items:center;
+    min-width:44px;
+    min-height:44px;
+    padding:6px;
+    border:1px solid #647c94;
+    border-radius:9px;
+    background:transparent;
+    color:#fff;
+  }
+  .student-mobile-bar button:focus-visible{outline-color:#ffc8d3}
+  .student-sidebar{
+    position:fixed;
+    z-index:5;
+    inset:0 auto 0 0;
+    width:min(280px,calc(100% - 54px));
+    transform:translateX(-100%);
+    visibility:hidden;
+    transition:transform .2s ease,visibility .2s;
+  }
+  .student-scrim{
+    display:block;
+    position:fixed;
+    z-index:4;
+    inset:0;
+    width:100%;
+    height:100%;
+    padding:0;
+    border:0;
+    background:#081e38a0;
+    opacity:0;
+    visibility:hidden;
+    transition:opacity .2s ease,visibility .2s;
+  }
+  .student-menu-open .student-sidebar{transform:none;visibility:visible}
+  .student-menu-open .student-scrim{opacity:1;visibility:visible}
+  body:has(.student-menu-open){overflow:hidden}
+  .student-overview{grid-template-areas:"title" "continue" "due" "skills" "recent"}
+  .student-continue{min-height:168px;padding:17px 38% 17px 16px}
+  .student-continue::before{inset-inline-start:58%;background-position:73% center}
+  .student-continue h2{font-size:clamp(19px,5vw,28px)}
+  .student-continue p{font-size:13px}
+  .student-skill-grid a{gap:7px;padding-inline:8px;font-size:13px}
+  .student-skill-grid .tile-icon{width:31px;height:31px}
+}
+@media(prefers-reduced-motion:reduce){
+  .student-sidebar,.student-scrim{transition:none}
+}
+.student-sidebar-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.student-sidebar .student-menu-close{display:none}
+.student-continue .eyebrow{margin-bottom:6px}
+@media(max-width:800px){
+  .student-sidebar .student-menu-close{display:inline-flex;min-width:44px;min-height:44px;padding:7px;background:#213f58}
+}
