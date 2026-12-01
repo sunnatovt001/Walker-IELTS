@@ -281,7 +281,7 @@ function login(email = '', message = '') {
   const formTitle = connecting ? 'Link your ' + providerNames[oauthLink] + ' account' : 'Sign in';
   const statusMessage = status === 'failed' ? 'Provider sign-in could not be completed. Try again or sign in with your email.'
     : status === 'link' && !connecting ? 'This connection has expired. Start again with your sign-in provider.' : '';
-  app.innerHTML = '<main class="login"><header class="login-header">' + brand +
+  app.innerHTML = '<main class="login"><header class="login-header"><a href="/" data-route>' + brand + '</a>' +
     '<a href="/" data-route class="login-home">' + icon('arrow', 16) + ' Back to home</a></header>' +
     '<section class="login-main"><div class="login-box"><h1>' + formTitle + '</h1>' +
     (statusMessage ? '<p class="error" role="status">' + statusMessage + '</p>' : '') +
