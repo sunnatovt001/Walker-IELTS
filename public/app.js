@@ -661,14 +661,15 @@ function render(route) {
     (item === page ? ' aria-current="page"' : '') + '>' + icon(item) + labels[item] + '</a>').join('') + '</nav>';
   const signOut = '<button class="logout" aria-label="Sign out" title="Sign out" data-action="logout">' + icon('logout') + '</button>';
   const roleBadge = '<span class="workspace-role">' + icon('students', 16) + role + '</span>';
-  const teacherSidebar = '<aside class="sidebar">' + brand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
+  const dashboardBrand = '<a href="' + pathsByPage.home + '" data-route aria-label="Walker IELTS dashboard">' + brand + '</a>';
+  const teacherSidebar = '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
     '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) +
     '</div><div><strong>' + esc(user.name) + '</strong><small>Teacher</small></div>' + signOut + '</div></div></aside>';
-  const studentSidebar = '<header class="student-mobile-bar">' + brand +
+  const studentSidebar = '<header class="student-mobile-bar">' + dashboardBrand +
     '<button type="button" class="btn light student-menu-toggle" aria-controls="student-sidebar" aria-expanded="false" aria-label="Open workspace menu">' +
     '<span aria-hidden="true">☰</span></button></header>' +
     '<button type="button" class="student-scrim" aria-label="Close workspace menu backdrop" tabindex="-1"></button>' +
-    '<aside class="student-sidebar" id="student-sidebar" aria-label="Workspace menu"><div class="student-sidebar-head">' + brand +
+    '<aside class="student-sidebar" id="student-sidebar" aria-label="Workspace menu"><div class="student-sidebar-head">' + dashboardBrand +
     '<button type="button" class="btn student-menu-close" aria-label="Close workspace menu">' + icon('close', 18) + '</button></div>' + nav +
     '<div class="student-account"><span class="avatar">' + initials(user.name) + '</span><strong>' +
     esc(user.name) + '</strong>' + signOut + '</div></aside>';
