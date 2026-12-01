@@ -1,3 +1,5 @@
+import { openCatalogAdmin } from './catalog-admin.js';
+
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const kinds = ['Listening', 'Reading', 'Writing', 'Speaking'];
@@ -11,6 +13,8 @@ const paths = {
   reading: '<path d="M12 6a9 9 0 0 0-9-2v15a9 9 0 0 1 9 2 9 9 0 0 1 9-2V4a9 9 0 0 0-9 2Zm0 0v15"/>',
   writing: '<path d="m3 21 4-1 13-13-3-3L4 17l-1 4Zm11-14 3 3"/>',
   speaking: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
+  library: '<path d="M4 5h4v14H4zm4 0h4v14H8zm6 1 4-1 4 13-4 1z"/>',
+  billing: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18m-14 5h4"/>',
   mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6m3 4 2-2"/>',
   pricing: '<path d="M3 12V4h8l10 10-8 8L3 12Z"/><circle cx="8" cy="9" r="1"/>',
   settings: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6"/>',
@@ -25,7 +29,7 @@ const paths = {
 const icon = (name, size = 19) => '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + paths[name] + '</svg>';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const brand = '<img class="brand" src="/walker-logo.png" width="568" height="255" alt="Walker IELTS">';
-const labels = { home: 'Dashboard', tasks: 'Assignments', students: 'Students', results: 'Results', mocks: 'Mock Tests', pricing: 'Pricing', settings: 'Settings' };
+const labels = { home: 'Dashboard', tasks: 'Assignments', students: 'Students', results: 'Results', library: 'Library', mocks: 'Mock Tests', pricing: 'Pricing', billing: 'Billing', settings: 'Settings' };
 let user;
 let demo;
 let detailTrigger;
@@ -34,7 +38,7 @@ let resultFilters = {};
 let rosterPending = false;
 let confirmDialogClose;
 let closeReadingTools;
-const pathsByPage = { home: '/dashboard', tasks: '/assignments', students: '/students', results: '/results', mocks: '/mock-tests', pricing: '/pricing', settings: '/settings' };
+const pathsByPage = { home: '/dashboard', tasks: '/assignments', students: '/students', results: '/results', library: '/library', mocks: '/mock-tests', pricing: '/pricing', billing: '/billing', settings: '/settings' };
 const skillPath = kind => pathsByPage.tasks + (kind ? '/' + kind.toLowerCase() : '');
 
 function readRoute(path = location.pathname) {
@@ -49,6 +53,8 @@ function readRoute(path = location.pathname) {
   if (skill) return { page: 'tasks', skill };
   const mock = /^\/mock-tests\/(\d+)$/.exec(normalized);
   if (mock) return { page: 'mocks', assignment: Number(mock[1]) };
+  const library = /^\/library\/(\d+)$/.exec(normalized);
+  if (library) return { page: 'library', assignment: Number(library[1]) };
   const assignment = /^\/assignments\/(\d+)$/.exec(normalized);
   if (assignment) return { page: 'tasks', assignment: Number(assignment[1]) };
   const student = /^\/students\/(\d+)$/.exec(normalized);
@@ -147,7 +153,7 @@ function bindForm(container, handler) {
 }
 
 const errorLine = '<p class="error" role="alert"></p>';
-const teacher = () => user.teacher === null;
+const teacher = () => user.role === 'teacher';
 const empty = text => '<p class="empty">' + esc(text) + '</p>';
 const tile = (key, color = key) => '<div class="tile-icon ' + color + '">' + icon(key) + '</div>';
 const action = (name, text, style = 'light', glyph = '') => '<button type="button" class="btn ' + style + '" data-action="' + name + '">' + (glyph ? icon(glyph, 16) : '') + text + '</button>';
@@ -291,7 +297,8 @@ function login(email = '', message = '') {
     '<label>Password<input required type="password" name="password" autocomplete="current-password"></label>' +
     errorLine + '<button type="submit" class="btn accent">' + (connecting ? 'Link account and sign in' : 'Sign in') + '</button></form>' +
     (connecting ? '' : providerOptions()) +
-    '<button class="login-invite" type="button" data-action="register">Create an account with an invite code</button>' +
+    (connecting ? '' : '<button class="login-invite" type="button" data-action="signup">Create a student account</button>') +
+    '<button class="login-invite" type="button" data-action="register">Use a class invitation</button>' +
     (demo ? '<div class="demo-buttons">' + action('demo-teacher', 'Teacher demo') + action('demo-student', 'Student demo') + '</div>' : '') +
     '</div></section></main>';
   bindForm(app, values => signIn({ ...Object.fromEntries(values), connectProvider: connecting }));
@@ -305,6 +312,38 @@ function login(email = '', message = '') {
     } finally {
       button.disabled = false;
     }
+  });
+}
+
+function signup() {
+  const previousEmail = modal.open ? modal.querySelector('[name=email]') : app.querySelector('[name=email]');
+  const email = previousEmail?.value || '';
+  openModal('Create a student account', '<form><label>Full name<input name="name" required maxlength="100" autocomplete="name"></label>' +
+    '<label>Email<input name="email" required type="email" autocomplete="email"></label>' +
+    '<label>Password<input name="password" type="password" required minlength="12" maxlength="200" autocomplete="new-password"></label>' +
+    '<p class="help">Use at least 12 characters. We’ll email you a verification code.</p>' +
+    submitButton('Send verification code') + action('verify-email', 'I already have a verification code') + '</form>');
+  modal.classList.add('invite-dialog');
+  modal.querySelector('[name=email]').value = email;
+  modal.querySelector('[name=name]').focus();
+  bindForm(modal, async values => {
+    const { email, demoCode } = await api('signup', Object.fromEntries(values));
+    verifyEmail(email, demoCode);
+  });
+}
+
+function verifyEmail(email, demoCode) {
+  openModal('Verify your email', '<form>' +
+    '<p class="help">Enter the six-digit code in the browser where you signed up. The code expires after 15 minutes.</p>' +
+    (demoCode ? '<p class="notice" role="status">Demo verification code: ' + esc(demoCode) + '</p>' : '') +
+    '<label>Email<input name="email" type="email" required autocomplete="email" value="' + esc(email) + '"></label>' +
+    '<label>Verification code<input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>' +
+    submitButton('Verify and sign in') + action('signup', 'Request a new code') + '</form>');
+  modal.classList.add('invite-dialog');
+  modal.querySelector(email ? '[name=code]' : '[name=email]').focus();
+  bindForm(modal, async values => {
+    user = await api('verify-email', Object.fromEntries(values));
+    await refresh();
   });
 }
 
@@ -365,14 +404,17 @@ function studentDashboard() {
   const submitted = new Set(dashboard.submissions.map(row => row.assignment));
   const open = dashboard.assignments.filter(assignment => !submitted.has(assignment.id));
   const started = open.find(assignment => assignment.id === dashboard.startedAssignment);
-  const due = open.filter(assignment => assignment.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 3);
+  const mode = dashboard.readingAttempts?.find(attempt => attempt.assignment === started?.id)?.mode;
+  const resumePath = mode === 'mock' ? pathsByPage.mocks : started?.catalog ? pathsByPage.library : pathsByPage.tasks;
+  const startPath = user.teacher == null ? pathsByPage.library : pathsByPage.tasks;
+  const due = open.filter(assignment => !assignment.catalog && assignment.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 3);
   const recent = dashboard.submissions.slice(0, 3);
   return '<div class="student-overview"><header class="student-dashboard-title"><h1>Dashboard</h1></header>' +
     '<section class="student-continue"><div>' + (started ? '<p class="eyebrow">Continue practice</p>' : '') +
     '<h2>' + (started ? esc(started.title) : 'Start practising') + '</h2>' +
     (started ? '' : '<p>Choose a task and start practising.</p>') +
-    (started ? link('/assignments/' + started.id, 'Resume', 'accent', 'arrow') :
-      link('/assignments', 'View assignments', 'accent', 'arrow')) + '</div></section>' +
+    (started ? link(resumePath + '/' + started.id, 'Resume', 'accent', 'arrow') :
+      link(startPath, user.teacher == null ? 'Browse library' : 'View assignments', 'accent', 'arrow')) + '</div></section>' +
     '<section class="workspace-panel student-due"><div class="workspace-panel-heading"><h2>Due next</h2>' +
     link('/assignments', 'View assignments', 'light', 'next') + '</div>' +
     (due.length ? due.map(assignmentRow).join('') : empty('No upcoming assignments with a due date.')) + '</section>' +
@@ -452,13 +494,15 @@ function teacherTasks(rows, filters, selected) {
 }
 
 function tasks({ skill: filter = '', assignment: selected }) {
-  const rows = dashboard.assignments.filter(a => !filter || a.kind === filter);
+  const rows = dashboard.assignments.filter(a => !a.catalog && (!filter || a.kind === filter));
   const filters = '<div class="filters" aria-label="Skills">' +
     ['', ...kinds].map(kind => '<a href="' + skillPath(kind) + '" data-route' +
       (kind === filter ? ' class="active" aria-current="page"' : '') + '>' + (kind || 'All skills') + '</a>').join('') + '</div>';
   if (teacher()) return teacherTasks(rows, filters, selected);
-  return '<div class="headline"><div><h1>Assignments</h1><p class="subhead">IELTS homework by skill</p></div></div>' +
-    filters + '<section class="panel">' + (rows.map(assignmentRow).join('') || empty('No assignments for this skill.')) + '</section>';
+  return '<div class="headline"><div><h1>Assignments</h1><p class="subhead">Classroom homework by skill</p></div></div>' +
+    (user.teacher == null ? '<p class="notice">Join a class to receive assignments from your teacher. ' +
+      link(pathsByPage.settings, 'Open settings', 'light') + '</p>' : '') +
+    filters + '<section class="panel">' + (rows.map(assignmentRow).join('') || empty('No class assignments for this skill.')) + '</section>';
 }
 
 function students({ student: selected }) {
@@ -590,35 +634,181 @@ function featurePage(title, description, content) {
     '</h1><p>' + description + '</p></header>' + content + '</div>';
 }
 
+const accessLabels = { free: 'Free', paid: 'One-time purchase', pro: 'Pro Full Pack' };
+
+function displayPrice(price, currency) {
+  return new Intl.NumberFormat('en-GB', {
+    style: 'currency', currency, currencyDisplay: 'code', minimumFractionDigits: 0
+  }).format(price);
+}
+
+function pendingOrder(kind, itemId = null) {
+  return dashboard.billing?.orders.some(order => order.kind === kind && order.itemId === itemId &&
+    ['initiated', 'pending'].includes(order.status));
+}
+
+function libraryCards(items) {
+  return items.map(item => {
+    const result = dashboard.submissions.find(row => row.assignment === item.id);
+    const available = item.available;
+    const control = result ? link('/results/' + item.id + '/' + user.id, 'Review result', 'light', 'arrow') :
+      available ? link(pathsByPage.library + '/' + item.id, 'Open practice', 'accent', 'arrow') :
+      item.access === 'paid' ? (pendingOrder('item', item.id) ? link(pathsByPage.billing, 'View order', 'light') :
+        action('buy-item:' + item.id, 'Request purchase', 'accent', 'arrow')) :
+      item.access === 'pro' ? link(pathsByPage.pricing, 'View Pro plan', 'light', 'arrow') : '';
+    return '<article class="workspace-panel student-feature-card">' + tile(item.kind.toLowerCase()) +
+      '<h2>' + esc(item.title) + '</h2><p class="student-feature-meta">' + esc(item.kind) +
+      (item.questions ? ' · ' + item.questions + ' questions' : '') + '</p>' +
+      '<p class="student-feature-meta">' + esc(accessLabels[item.access]) +
+      (item.access === 'paid' ? ' · ' + esc(displayPrice(item.price, item.currency)) : '') + '</p>' +
+      (control ? '<div class="student-feature-actions">' + control + '</div>' : '') + '</article>';
+  }).join('');
+}
+
+function library() {
+  const items = dashboard.library || [];
+  return featurePage('Library', 'Browse independent IELTS practice for all four skills.',
+    (items.length ? '<div class="teacher-result-filters library-filters" role="group" aria-label="Filter library">' +
+      '<label>Skill<select name="skill"><option value="">All skills</option>' +
+      kinds.map(kind => '<option>' + kind + '</option>').join('') + '</select></label>' +
+      '<label>Access<select name="access"><option value="">All access types</option>' +
+      Object.entries(accessLabels).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join('') +
+      '</select></label></div>' : '') + '<div class="student-feature-grid" data-library-cards>' +
+    (libraryCards(items) || '<section class="workspace-panel">' + empty('No practice materials are available yet.') + '</section>') + '</div>');
+}
+
+function bindLibraryFilters() {
+  const filters = app.querySelector('.library-filters');
+  if (!filters) return;
+  const skill = filters.querySelector('[name=skill]');
+  const access = filters.querySelector('[name=access]');
+  filters.addEventListener('input', () => {
+    const items = dashboard.library.filter(item => (!skill.value || item.kind === skill.value) &&
+      (!access.value || item.access === access.value));
+    app.querySelector('[data-library-cards]').innerHTML = libraryCards(items) ||
+      '<section class="workspace-panel" role="status">' + empty('No practice matches these filters.') + '</section>';
+  });
+}
+
+function fullMockCards() {
+  const packs = dashboard.packs || [];
+  if (!packs.length) return '';
+  return '<section class="workspace-panel student-feature-card"><h2>Pro Full Mock</h2><p>Four timed sections. The clock runs once you start each section.</p>' +
+    '<div class="student-feature-grid">' + packs.map(pack => {
+      const stage = pack.currentStage;
+      const results = pack.stages.map(item => dashboard.submissions.find(row => row.assignment === item.assignmentId));
+      const bands = results.map(row => row?.band);
+      const overall = pack.completed && bands.every(band => typeof band === 'number')
+        ? '<p>Estimated overall band ' + (Math.round(bands.reduce((sum, band) => sum + band, 0) / 2) / 2).toFixed(1) + '</p>' : '';
+      return '<article class="workspace-panel student-feature-card"><h3>' + esc(pack.title) + '</h3><ol>' +
+        pack.stages.map((section, index) => '<li>' + esc(section.kind) + ' · ' + section.durationMinutes + ' min' +
+          (section.submitted && results[index] ? ' · ' + esc(score(results[index], dashboard.assignments.find(a => a.id === section.assignmentId))) : '') +
+          '</li>').join('') + '</ol>' + overall + '<div class="student-feature-actions">' +
+        (pack.completed ? link(pathsByPage.results, 'View results', 'light', 'arrow') :
+          stage ? action('start-stage:' + pack.id + ':' + stage.assignmentId,
+            (stage.deadline ? 'Open ' : 'Start ') + stage.kind, 'accent', 'arrow') :
+            action('start-pack:' + pack.id, 'Prepare full mock', 'accent', 'arrow')) + '</div></article>';
+    }).join('') + '</div></section>';
+}
+
 function mocks() {
   const submissions = new Map(dashboard.submissions.map(row => [row.assignment, row]));
   const modes = new Map((dashboard.readingAttempts || []).map(attempt => [attempt.assignment, attempt.mode]));
-  const cards = dashboard.assignments.filter(assignment => assignment.cd).map(assignment => {
+  const availableCatalog = new Set((dashboard.library || []).filter(item => item.available).map(item => item.id));
+  const cards = dashboard.assignments.filter(assignment => assignment.cd &&
+    (!assignment.catalog || availableCatalog.has(assignment.id))).map(assignment => {
     const result = submissions.get(assignment.id);
     const mode = modes.get(assignment.id);
     const control = result
       ? link('/results/' + assignment.id + '/' + user.id, 'Review answers', 'light', 'arrow')
       : mode === 'practice'
-        ? link('/assignments/' + assignment.id, 'Continue practice', 'light', 'arrow')
+        ? link((assignment.catalog ? pathsByPage.library : pathsByPage.tasks) + '/' + assignment.id, 'Continue practice', 'light', 'arrow')
         : link('/mock-tests/' + assignment.id, mode === 'mock' ? 'Continue mock' : 'Open mock', 'accent', 'arrow');
     return '<article class="workspace-panel student-feature-card">' + tile('reading', 'blue-soft') +
       '<h2>' + esc(assignment.title) + '</h2><p class="student-feature-meta">Reading · 60 minutes · ' +
       assignment.questions + ' questions</p><div class="student-feature-actions">' + control + '</div></article>';
   }).join('');
   return featurePage('Mock Tests', 'Take a timed CD Reading test. The timer keeps running if you leave. Each assignment has one scored attempt.',
-    cards ? '<div class="student-feature-grid">' + cards + '</div>' : '<section class="workspace-panel">' +
-    empty('Your teacher’s CD Reading assignments will appear here.') + '</section>');
+    fullMockCards() + (cards ? '<div class="student-feature-grid">' + cards + '</div>' : '<section class="workspace-panel">' +
+    empty('Accessible CD Reading tests from your classroom and Library will appear here.') + '</section>'));
 }
 
 function pricing() {
+  const pro = dashboard.billing?.pro;
+  const proUntil = dashboard.billing?.proUntil;
+  const active = proUntil && new Date(proUntil).getTime() > Date.now();
   return featurePage('Pricing', 'Explore the practice options for your Walker IELTS account.',
     '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('check', 'blue-soft') +
-    '<h2>Classroom access</h2><p class="student-feature-meta">Available with your student account</p>' +
-    '<ul><li>Teacher assignments and feedback</li><li>CD Reading practice and timed mocks</li><li>Scores and answer review</li></ul>' +
-    '<div class="student-feature-actions">' + link('/assignments', 'View assignments', 'light', 'arrow') + '</div></section>' +
+    '<h2>Free practice</h2><p class="student-feature-meta">Included with your student account</p>' +
+    '<ul><li>Free materials in the Library</li><li>Teacher assignments and feedback when you join a class</li>' +
+    '<li>Scores and answer review</li></ul><div class="student-feature-actions">' +
+    link(pathsByPage.library, 'Browse library', 'light', 'arrow') + '</div></section>' +
     '<section class="workspace-panel student-feature-card">' + tile('pricing', 'red-soft') +
-    '<h2>Pro Full Pack</h2><p class="student-feature-meta">Coming soon · Pricing to be announced</p>' +
-    '<ul><li>Listening, Reading, Writing and Speaking</li><li>Full computer-delivered practice pack</li></ul></section></div>');
+    '<h2>Pro Full Pack</h2><p class="student-feature-meta">' + (pro
+      ? esc(displayPrice(pro.price, pro.currency)) + ' · ' + pro.days + ' days'
+      : 'Pricing to be announced') + '</p><p>Practice with materials marked Pro Full Pack in the Library.</p>' +
+    (active ? '<p role="status">Active until ' + esc(assignmentDate.format(new Date(proUntil))) + '.</p>' : '') +
+    '<div class="student-feature-actions">' + (pro && !active && !pendingOrder('pro') ? action('buy-pro', 'Request Pro access', 'accent', 'arrow') : '') +
+    link(pathsByPage.billing, 'View billing', 'light') + '</div></section></div>');
+}
+
+const orderStatuses = {
+  initiated: 'Payment reference needed',
+  pending: 'Awaiting payment verification',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  refunded: 'Refunded'
+};
+
+function billing() {
+  const orders = dashboard.billing?.orders || [];
+  const cards = orders.map(order => {
+    const created = new Date(order.createdAt);
+    return '<article class="workspace-panel student-feature-card">' + tile('billing', 'blue-soft') +
+      '<h2>' + esc(order.title) + '</h2><p class="student-feature-meta">' +
+      esc(displayPrice(order.price, order.currency)) + ' · ' + esc(assignmentDate.format(created)) + '</p>' +
+      '<p><span class="pill">' + esc(orderStatuses[order.status] || order.status) + '</span></p>' +
+      (order.reference ? '<p class="student-feature-meta">Payment reference: ' + esc(order.reference) + '</p>' : '') +
+      (order.status === 'initiated' ? '<div class="student-feature-actions">' +
+        action('order-payment:' + order.id, 'View payment instructions', 'accent') + '</div>' : '') + '</article>';
+  }).join('');
+  return featurePage('Billing', 'Review orders and track manual payments. Access is granted after payment is confirmed.',
+    cards ? '<div class="student-feature-grid">' + cards + '</div>' : '<section class="workspace-panel">' +
+    empty('No orders yet.') + '</section>');
+}
+
+function purchase(itemId) {
+  const isItem = itemId != null;
+  const offer = isItem ? dashboard.library?.find(item => item.id === itemId && item.access === 'paid' && !item.available) :
+    dashboard.billing?.pro;
+  if (!offer) return openModal('Offer unavailable', '<p class="help">Return to the Library or Pricing to see current offers.</p>');
+  const title = isItem ? offer.title : 'Pro Full Pack';
+  const price = displayPrice(offer.price, offer.currency);
+  openModal('Request access', '<form><p><strong>' + esc(title) + '</strong></p><p>' + esc(price) + '</p>' +
+    '<p class="help">Create an order to get instructions for paying outside Walker IELTS. You’ll get access after the payment is verified.</p>' +
+    submitButton('Create order') + '</form>');
+  bindForm(modal, async () => {
+    const order = await api('orders', {
+      kind: isItem ? 'item' : 'pro', itemId, price: offer.price, currency: offer.currency
+    });
+    dashboard = await api('dashboard');
+    showPayment(order);
+  });
+}
+
+function showPayment(order) {
+  const instructions = order.paymentInstructions || dashboard.billing?.paymentInstructions;
+  openModal('Payment instructions', '<p><strong>' + esc(order.title) + '</strong> · ' +
+    esc(displayPrice(order.price, order.currency)) + '</p>' +
+    (instructions ? '<div class="prompt">' + esc(instructions) + '</div>' : '') +
+    '<p class="help">After paying, enter your transaction reference for verification.</p><form>' +
+    '<label>Payment reference<input required name="reference" maxlength="120" autocomplete="off"></label>' +
+    submitButton('Submit payment reference') + '</form>' + link(pathsByPage.billing, 'View billing', 'light'));
+  bindForm(modal, async values => {
+    await api('orders/' + order.id + '/payment', { reference: values.get('reference') });
+    dashboard = await api('dashboard');
+    navigate(pathsByPage.billing);
+  });
 }
 
 function readingTextSize() {
@@ -634,11 +824,28 @@ function settings() {
     '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('students', 'blue-soft') +
     '<h2>Account</h2><p class="student-feature-meta">' + esc(user.name) + '</p><div class="student-feature-actions">' +
     action('logout', 'Sign out', 'light', 'logout') + '</div></section>' +
+    '<section class="workspace-panel student-feature-card">' + tile('students', 'blue-soft') + '<h2>Classroom</h2>' +
+    (user.teacher == null ? '<p>Use an invitation code from your teacher to see class assignments here.</p>' +
+      '<div class="student-feature-actions">' + action('join-class', 'Join a class', 'accent', 'plus') + '</div>' :
+      '<p class="student-feature-meta">Classroom access is active.</p><div class="student-feature-actions">' +
+      link(pathsByPage.tasks, 'View assignments', 'light', 'arrow') + '</div>') + '</section>' +
     '<section class="workspace-panel student-feature-card">' + tile('reading', 'blue-soft') +
     '<h2>Reading display</h2><form class="student-preferences"><label>Default text size<select name="reading-size">' +
     '<option value="standard">Standard</option><option value="large"' + (readingTextSize() === 'large' ? ' selected' : '') +
     '>Large</option></select></label><p class="help">Applies to CD Reading on this browser.</p>' +
     '<button class="btn accent" type="submit">Save changes</button><p class="help" role="status"></p>' + errorLine + '</form></section></div>');
+}
+
+function joinClass() {
+  openModal('Join a class', '<form><label>Invitation code<input name="code" required autocomplete="off" spellcheck="false"></label>' +
+    '<p class="help">Ask your teacher for an invitation sent to the email on this account.</p>' +
+    submitButton('Join class') + '</form>');
+  bindForm(modal, async values => {
+    user = await api('join-class', Object.fromEntries(values));
+    await refresh();
+    app.querySelector('.student-feature-intro').insertAdjacentHTML('beforeend',
+      '<p class="notice" role="status">Class joined. Your teacher’s assignments are now available.</p>');
+  });
 }
 
 function render(route) {
@@ -650,11 +857,11 @@ function render(route) {
   }
   if (route.assignment && history.state?.detail) route.skill = detailTrigger?.skill;
   const role = teacher() ? 'Teacher' : 'Student';
-  const navigation = teacher() ? ['home', 'tasks', 'students', 'results'] : ['home', 'tasks', 'mocks', 'results', 'pricing', 'settings'];
+  const navigation = teacher() ? ['home', 'tasks', 'students', 'results'] : ['home', 'tasks', 'library', 'mocks', 'results', 'pricing', 'billing', 'settings'];
   const unavailable = page === 'not-found' || !navigation.includes(page);
   const title = unavailable ? 'Page not found' : labels[page];
   const view = unavailable ? () => '<div class="headline"><h1>Page not found</h1></div>' + link(pathsByPage.home, 'Back to dashboard')
-    : { home, tasks, students, results, mocks, pricing, settings }[page];
+    : { home, tasks, students, results, library, mocks, pricing, billing, settings }[page];
   document.title = title + ' | Walker IELTS';
   const nav = '<nav class="nav" aria-label="Workspace">' + navigation.map(item =>
     '<a href="' + pathsByPage[item] + '" data-route class="' + (item === page ? 'active' : '') + '"' +
@@ -682,6 +889,7 @@ function render(route) {
   if (!teacher()) bindStudentMenu();
   if (unavailable) return;
   if (page === 'results' && teacher()) bindTeacherResultFilters();
+  if (page === 'library') bindLibraryFilters();
   if (page === 'settings') bindForm(app, values => {
     localStorage.setItem('walker-reading-size-' + user.id, values.get('reading-size'));
     app.querySelector('.student-preferences [role=status]').textContent = 'Preferences saved.';
@@ -707,6 +915,8 @@ function render(route) {
     if (page === 'mocks' && assignment?.cd) {
       const result = dashboard.submissions.find(row => row.assignment === assignment.id);
       openCdReading(assignment, result, 'mock');
+    } else if (page === 'library' && assignment?.catalog && (assignment.fullMock || dashboard.library?.some(item => item.id === assignment.id && item.available))) {
+      viewAssignment(assignment);
     } else if (page === 'tasks' && assignment) viewAssignment(assignment);
     else openModal('Assignment not found', '');
   }
@@ -782,7 +992,7 @@ async function showAdminAssignments(message = '') {
   adminAssignments = assignments;
   app.innerHTML = '<div class="admin-page"><header class="admin-bar"><a href="/" aria-label="Walker IELTS home">' + brand + '</a>' +
     '<span>Admin</span><details class="admin-tools"><summary>Admin tools</summary><div class="admin-tool-list">' +
-    action('admin-import-reading', 'Import CD Reading', 'light') + action('admin-demo-student', 'Demo student', 'light') +
+    action('admin-catalog', 'Test catalog and payments', 'light') + action('admin-import-reading', 'Import CD Reading', 'light') + action('admin-demo-student', 'Demo student', 'light') +
     '<a class="btn light" href="/dashboard">Teacher dashboard</a>' + action('admin-password', 'Change password') +
     action('admin-logout', 'Sign out', 'light', 'logout') + '</div></details></header>' +
     '<main class="admin-content"><div class="headline"><div><h1>Manage assignments</h1>' +
@@ -1102,6 +1312,7 @@ function viewAssignment(a) {
       '<p class="help" id="word-count">0 words</p>';
   openModal(a.title, '<span class="pill">' + a.kind + (a.due ? ' · ' + esc(a.due) : '') + '</span>' +
     (a.cd ? '<p class="help">Computer-delivered Reading · ' + a.questions + ' questions</p>' : '') +
+    (a.fullMock && !result ? '<p class="notice" data-mock-clock>Loading timed section…</p>' : '') +
     (a.prompt ? '<div class="prompt">' + esc(a.prompt) + '</div>' : '') + (media ? '<div class="media">' + media + '</div>' : '') +
     (teacher() ? (a.questions ? '<div class="notice"><strong>Answer key</strong><ol>' + a.keys.map(key => '<li>' + esc(key) + '</li>').join('') + '</ol></div>' : '') :
       result ? '<div class="notice">' + esc(score(result, a)) + '</div>' + link('/results/' + a.id + '/' + user.id, 'View result') :
@@ -1116,8 +1327,75 @@ function viewAssignment(a) {
       : a.kind === 'Speaking' ? { audio: await upload(values.get('audio')) } : { response: values.get('response') };
     if (form.answers && !confirmAnswers(form.answers)) return;
     await api('assignments/' + a.id + '/submit', form);
-    await refresh();
+    if (a.fullMock) {
+      dashboard = await api('dashboard');
+      navigate(pathsByPage.mocks, { replace: true });
+    } else await refresh();
   });
+  if (a.fullMock && !result) void bindMockSection(a).catch(error => showError(error, modal));
+}
+
+async function bindMockSection(assignment) {
+  const form = modal.querySelector('form');
+  const clock = modal.querySelector('[data-mock-clock]');
+  const endpoint = 'assignments/' + assignment.id;
+  const fields = [...form.querySelectorAll('input,textarea')];
+  form.inert = true;
+  const state = await api(endpoint + '/mock-stage', { action: 'status' });
+  if (!form.isConnected || !modal.open) return;
+  if (assignment.questions) fields.forEach((field, index) => { field.value = state.draft.answers?.[index] || ''; });
+  else if (assignment.kind === 'Writing') fields[0].value = state.draft.response || '';
+  const deadline = performance.now() + state.remaining;
+  let pending = false;
+  let nextDraft;
+  form.addEventListener('input', () => {
+    if (assignment.kind === 'Speaking') return;
+    nextDraft = assignment.questions ? { answers: fields.map(field => field.value) } : { response: fields[0].value };
+    if (pending) return;
+    pending = true;
+    void (async () => {
+      try {
+        while (nextDraft) {
+          const draft = nextDraft;
+          nextDraft = undefined;
+          await api(endpoint + '/mock-stage', { action: 'save', ...draft });
+        }
+      } catch (error) {
+        if (form.isConnected && performance.now() < deadline) showError(error, modal);
+      } finally {
+        pending = false;
+      }
+    })();
+  });
+  form.inert = false;
+  function tick() {
+    if (!form.isConnected || !modal.open) return;
+    const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+    clock.textContent = 'Time remaining · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    if (seconds) setTimeout(tick, 250);
+    else {
+      form.inert = true;
+      clock.textContent = 'Time is up.';
+      const finish = document.createElement('button');
+      finish.type = 'button';
+      finish.className = 'btn accent';
+      finish.textContent = 'Finalize section';
+      clock.after(finish);
+      finish.onclick = async () => {
+        finish.disabled = true;
+        try {
+          await api(endpoint + '/submit', {});
+          dashboard = await api('dashboard');
+          navigate(pathsByPage.mocks, { replace: true });
+        } catch (error) {
+          if (form.isConnected) showError(error, modal);
+          finish.disabled = false;
+        }
+      };
+      finish.click();
+    }
+  }
+  tick();
 }
 
 function confirmAnswers(answers) {
@@ -1616,6 +1894,26 @@ async function handleAction(event) {
     }
     if (key === 'close' && (!confirmDialogClose || confirmDialogClose())) modal.close();
     if (key === 'register') register();
+    if (key === 'signup') signup();
+    if (key === 'verify-email') verifyEmail(modal.querySelector('[name=email]').value);
+    if (key === 'join-class') joinClass();
+    if (key === 'buy-pro') purchase();
+    if (key?.startsWith('buy-item:')) purchase(Number(key.split(':')[1]));
+    if (key?.startsWith('order-payment:')) {
+      const order = dashboard.billing?.orders.find(item => item.id === Number(key.split(':')[1]));
+      if (order?.status === 'initiated') showPayment(order);
+    }
+    if (key === 'admin-catalog') await openCatalogAdmin({ api, openModal, assignments: adminAssignments });
+    if (key?.startsWith('start-pack:')) {
+      await api('full-mocks/' + Number(key.split(':')[1]) + '/start', {});
+      await refresh();
+    }
+    if (key?.startsWith('start-stage:')) {
+      const [, pack, assignment] = key.split(':');
+      const stage = await api('full-mocks/' + pack + '/stage', { assignmentId: Number(assignment) });
+      dashboard = await api('dashboard');
+      navigate((stage.kind === 'Reading' ? pathsByPage.mocks : pathsByPage.library) + '/' + assignment, { detail: true });
+    }
     if (key === 'admin-create') editAssignment();
     if (key === 'admin-demo-student') await manageDemoStudent();
     if (key === 'admin-import-reading') importCdReading();

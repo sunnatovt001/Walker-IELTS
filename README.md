@@ -69,3 +69,11 @@ PDF fayl brauzerda qoladi. Serverga faqat nashr qilinayotgan test yuboriladi. Im
 - **Reading va Listening natijasi.** O‘quvchi topshirgandan keyin to‘g‘ri javoblar soni hisoblanadi. To‘liq 40 savolli vazifa uchun Listening yoki tanlangan Reading turi bo‘yicha taxminiy band ko‘rsatiladi. Test versiyasiga qarab IELTS band chegaralari o‘zgarishi mumkin.
 - **Writing.** Ustoz topshiriq matnini kiritadi. O‘quvchi matn yozib topshiradi. Ustoz IELTSning to‘rtta mezoni bo‘yicha ball va izoh beradi. Sayt shu vazifa uchun o‘rtacha bandni yarim bandgacha yaxlitlaydi.
 - **Speaking.** Ustoz savollarni yozadi. O‘quvchi audio fayl yuklaydi. Ustoz audio javobni tinglab, band va izoh yozishi mumkin.
+
+## Ochiq ro‘yxatdan o‘tish va Pro
+
+- Production uchun tasdiqlangan Resend domenidan yuboruvchi email tanlang. Vercel’ga `RESEND_API_KEY` va `WALKER_FROM_EMAIL` ni kiriting. Demo rejimida email kodi lokal interfeysda chiqadi.
+- Tashqi student emailini tasdiqlab profil ochadi. Walker sinfiga qo‘shilish uchun Settings’dagi Classroom bo‘limida o‘sha emailga chiqarilgan taklif kodini kiritadi.
+- Admin tools → Test catalog and payments orqali mavjud topshiriqning alohida nusxasini Free, Individual purchase yoki Pro sifatida nashr qiling. Pro muddati, narxi va qo‘lda to‘lov yo‘riqnomasini shu oynada belgilang.
+- Student to‘lov ma’lumotnomasini Billing’da yuboradi. Pul tushganini provayder yoki bankda tekshirgandan keyin admin buyurtmani tasdiqlaydi. Refund holatini belgilash saytga kirish huquqini yangilaydi, bankdagi qaytarim alohida rasmiylashtiriladi. Boshlangan testlar va natijalar qayta ko‘rish uchun qoladi.
+- Pro Full Mock uchun katalogga to‘rtta skillni nashr qilib, Pro Full Mock packs bo‘limida ularni tanlang. Listening, CD Reading, Writing va Speaking taymerlari mos ravishda 40, 60, 60 va 15 daqiqa. Har bo‘lim o‘zining boshlash tugmasiga ega. Writing va Speaking natijalarini admin katalogdagi review navbatidan baholaydi.

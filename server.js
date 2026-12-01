@@ -1,11 +1,13 @@
 import http from 'node:http';
+import { catalogSchema, createCatalog } from './catalog.js';
+import { mockPackSchema, createMockPacks } from './mock-packs.js';
 import { gradeAnswers, questionGroups, readCdPrompt, validatedReading } from './reading.js';
 import { authorizationUrl, oauthDigest, oauthToken, providerConfig, verifiedIdentity, workspacePath } from './oauth.js';
 import { createClient } from '@libsql/client';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 
 const vercel = process.env.VERCEL === '1';
@@ -29,7 +31,13 @@ function openDatabase() {
 const schema = `
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL, teacher INTEGER REFERENCES users(id)
+    password TEXT NOT NULL, teacher INTEGER REFERENCES users(id),
+    role TEXT CHECK(role IN ('teacher','student'))
+  );
+  CREATE TABLE IF NOT EXISTS pending_signups (
+    email TEXT PRIMARY KEY, name TEXT NOT NULL, password TEXT NOT NULL,
+    proof TEXT NOT NULL, code_hash TEXT NOT NULL, expires INTEGER NOT NULL,
+    retry_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY, user INTEGER REFERENCES users(id), expires INTEGER
@@ -76,6 +84,10 @@ const schema = `
     PRIMARY KEY(assignment, student),
     FOREIGN KEY(assignment, student) REFERENCES reading_attempts(assignment, student) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS mock_stage_drafts (
+    assignment INTEGER NOT NULL REFERENCES assignments(id), student INTEGER NOT NULL REFERENCES users(id),
+    response TEXT NOT NULL, PRIMARY KEY(assignment,student)
+  );
   CREATE TABLE IF NOT EXISTS submissions (
     assignment INTEGER REFERENCES assignments(id), student INTEGER REFERENCES users(id),
     response TEXT NOT NULL, audio BLOB, audio_type TEXT, raw INTEGER, band REAL,
@@ -99,7 +111,15 @@ const teacherEmail = emailAddress(process.env.WALKER_TEACHER_EMAIL);
 const invitationHash = code => createHash('sha256').update(code).digest('hex');
 async function initializeDatabase() {
   db ??= openDatabase();
-  await db.batch(schema.split(';').map(sql => sql.trim()).filter(Boolean), 'write');
+  await db.batch((schema + catalogSchema + mockPackSchema).split(';').map(sql => sql.trim()).filter(Boolean), 'write');
+  if (!(await all('PRAGMA table_info(users)')).some(column => column.name === 'role')) {
+    try {
+      await run("ALTER TABLE users ADD COLUMN role TEXT CHECK(role IN ('teacher','student'))");
+    } catch (error) {
+      if (!(await all('PRAGMA table_info(users)')).some(column => column.name === 'role')) throw error;
+    }
+  }
+  await run("UPDATE users SET role=CASE WHEN teacher IS NULL THEN 'teacher' ELSE 'student' END WHERE role IS NULL");
   if (!demo && teacherEmail && !validEmail(teacherEmail)) fail(503, 'Set WALKER_TEACHER_EMAIL to a valid email address.');
   if (!await get('SELECT 1 FROM users LIMIT 1')) {
     const password = demo ? 'WalkerDemo2026' : process.env.WALKER_TEACHER_PASSWORD;
@@ -107,10 +127,10 @@ async function initializeDatabase() {
       fail(503, 'Set WALKER_TEACHER_EMAIL and a WALKER_TEACHER_PASSWORD of 12–200 characters.');
     }
     const email = demo ? 'teacher@walker.test' : teacherEmail;
-    await run('INSERT OR IGNORE INTO users(name,email,password) VALUES (?,?,?)', 'Walker Teacher', email, passwordHash(password));
+    await run("INSERT OR IGNORE INTO users(name,email,password,role) VALUES (?,?,?,'teacher')", 'Walker Teacher', email, passwordHash(password));
     if (demo) {
       const { id: teacher } = await get('SELECT id FROM users WHERE email=?', email);
-      const addUser = 'INSERT INTO users(name,email,password,teacher) VALUES (?,?,?,?)';
+      const addUser = "INSERT INTO users(name,email,password,teacher,role) VALUES (?,?,?,?,'student')";
       const addAssignment = 'INSERT INTO assignments(teacher,kind,title,prompt,level,keys) VALUES (?,?,?,?,?,?)';
       await db.batch([
         { sql: addUser, args: ['Madina Karimova', 'student@walker.test', passwordHash(password), teacher] },
@@ -124,7 +144,7 @@ async function initializeDatabase() {
     }
   }
   if (!demo && teacherEmail) {
-    await run("UPDATE users SET email=? WHERE teacher IS NULL AND email='teacher@walker.local'", teacherEmail);
+    await run("UPDATE users SET email=? WHERE role='teacher' AND email='teacher@walker.local'", teacherEmail);
   }
 }
 
@@ -145,6 +165,8 @@ const benchmarks = {
 };
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const catalog = createCatalog({ database: () => db, run, all, get, fail });
+const mockPacks = createMockPacks({ database: () => db, run, all, get, fail });
 
 async function body(req) {
   const chunks = [];
@@ -187,6 +209,7 @@ async function extractPDF(pdf) {
 
 const publicFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/catalog-admin.js': ['catalog-admin.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/walker-logo.png': ['walker-logo.png', 'image/png'],
@@ -206,7 +229,7 @@ const publicFiles = {
   '/assignment-paper.webp': ['assignment-paper.webp', 'image/webp'],
   '/notebook-paper.webp': ['notebook-paper.webp', 'image/webp']
 };
-const assignmentColumns = 'id,kind,title,prompt,due,level,keys,(pdf IS NOT NULL) AS hasPdf,(audio IS NOT NULL) AS hasAudio';
+const assignmentColumns = 'id,teacher,kind,title,prompt,due,level,keys,(pdf IS NOT NULL) AS hasPdf,(audio IS NOT NULL) AS hasAudio';
 const submissionColumns = 'assignment,student,response,raw,band,criteria,feedback,submitted,(audio IS NOT NULL) AS hasAudio';
 
 function cookie(req) {
@@ -214,13 +237,20 @@ function cookie(req) {
 }
 
 async function scopedAssignment(user, id, columns = assignmentColumns) {
-  const assignment = await get('SELECT ' + columns + ' FROM assignments WHERE id=? AND teacher=?', id, user.teacher ?? user.id);
+  let assignment;
+  const owner = assignmentOwner(user);
+  if (owner !== null) assignment = await get('SELECT ' + columns + ' FROM assignments WHERE id=? AND teacher=?', id, owner);
+  if (!assignment && user.role === 'student' && (await catalog.access(user.id, id) || await mockPacks.stageAccess(user.id, id))) {
+    assignment = await get('SELECT ' + columns + ' FROM assignments WHERE id=? AND teacher IS NULL', id);
+  }
   if (!assignment) fail(404, 'Assignment not found.');
   return assignment;
 }
 
+const assignmentOwner = user => user.role === 'teacher' ? user.id : user.teacher;
+
 function requireTeacher(user) {
-  if (user.teacher !== null) fail(403, 'Only teachers can perform this action.');
+  if (user.role !== 'teacher') fail(403, 'Only teachers can perform this action.');
 }
 
 function send(res, data, status = 200) {
@@ -231,7 +261,108 @@ const cookieSecure = vercel || process.env.WALKER_SECURE_COOKIE === '1' ? '; Sec
 const cookieOptions = '; Path=/; HttpOnly; SameSite=Lax' + cookieSecure;
 const oauthLifetime = 600;
 const sessionAge = 604800;
-const publicUser = user => ({ id: user.id, name: user.name, teacher: user.teacher });
+const publicUser = user => ({ id: user.id, name: user.name, teacher: user.teacher, role: user.role });
+
+const signupAge = 15 * 60;
+const signupRetry = 60 * 1000;
+const signupCookie = 'walker_signup';
+const signupDigest = (proof, code) => oauthDigest(proof + ':' + code);
+
+async function handleSignup(req, res) {
+  const { name, email, password, role } = await body(req);
+  const address = emailAddress(email);
+  if (typeof name !== 'string' || !name.trim() || name.length > 100 || !validEmail(address) ||
+      !validPassword(password) || (role !== undefined && role !== 'student')) {
+    fail(400, 'Enter your name, email, and a password of 12–200 characters.');
+  }
+  const apiKey = process.env.RESEND_API_KEY;
+  const sender = process.env.WALKER_FROM_EMAIL;
+  if (!demo && (!apiKey || !sender)) fail(503, 'Email registration is temporarily unavailable.');
+
+  if (await get('SELECT 1 FROM users WHERE email=?', address)) fail(409, 'An account already exists. Sign in instead.');
+  const now = Date.now();
+  const proof = oauthToken();
+  const proofHash = oauthDigest(proof);
+  const code = String(randomInt(1000000)).padStart(6, '0');
+  await run('DELETE FROM pending_signups WHERE expires<=?', now);
+  const pending = await run(`
+    INSERT INTO pending_signups(email,name,password,proof,code_hash,expires,retry_at)
+    VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(email) DO UPDATE SET name=excluded.name,password=excluded.password,
+      proof=excluded.proof,code_hash=excluded.code_hash,expires=excluded.expires,retry_at=excluded.retry_at,attempts=0
+    WHERE pending_signups.retry_at<=?
+  `, address, name.trim(), passwordHash(password), proofHash, signupDigest(proof, code),
+    now + signupAge * 1000, now + signupRetry, now);
+  if (!pending.rowsAffected) fail(429, 'Wait one minute before requesting a new code.');
+
+  if (!demo) {
+    try {
+      const result = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: sender, to: [address], subject: 'Verify your Walker IELTS email',
+          text: `Your code is ${code}. Enter it in the browser where you registered within 15 minutes.`
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!result.ok) throw new Error('Email provider rejected the request.');
+    } catch {
+      await run('DELETE FROM pending_signups WHERE email=? AND proof=?', address, proofHash);
+      fail(503, 'We could not send the verification email. Try again later.');
+    }
+  }
+  setCookie(res, signupCookie, proof, signupAge);
+  return send(res, { email: address, verificationRequired: true, ...(demo ? { demoCode: code } : {}) }, 201);
+}
+
+async function handleEmailVerification(req, res, token) {
+  const { email, code } = await body(req);
+  const address = emailAddress(email);
+  const proof = oauthCookie(req, signupCookie);
+  if (!validEmail(address) || typeof code !== 'string' || !/^\d{6}$/.test(code.trim()) || !proof) {
+    fail(400, 'Enter the six-digit code in the browser where you signed up.');
+  }
+  const now = Date.now();
+  const proofHash = oauthDigest(proof);
+  const results = await db.batch([
+    { sql: `UPDATE pending_signups SET attempts=attempts+1
+            WHERE email=? AND proof=? AND expires>? AND attempts<5`, args: [address, proofHash, now] },
+    { sql: `INSERT OR IGNORE INTO users(name,email,password,role)
+            SELECT name,email,password,'student' FROM pending_signups
+            WHERE email=? AND proof=? AND code_hash=? AND changes()=1`,
+      args: [address, proofHash, signupDigest(proof, code.trim())] },
+    { sql: 'DELETE FROM pending_signups WHERE email=? AND proof=? AND changes()=1', args: [address, proofHash] }
+  ], 'write');
+  if (!results[1].rowsAffected) fail(400, 'The verification code is invalid or has expired. Request a new code if needed.');
+  const user = await get('SELECT id,name,teacher,role FROM users WHERE email=?', address);
+  await createSession(res, user, token);
+  setCookie(res, signupCookie, '', 0);
+  return send(res, publicUser(user));
+}
+
+async function joinClass(req, res, user) {
+  if (user.role !== 'student') fail(403, 'Only students can join a class.');
+  if (user.teacher !== null) fail(409, 'You already belong to a class.');
+  const { code } = await body(req);
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code.trim())) fail(400, 'Enter a valid invite code.');
+  const hash = invitationHash(code.trim());
+  const now = Date.now();
+  const results = await db.batch([
+    { sql: `UPDATE users SET teacher=(
+              SELECT invitation.teacher FROM invitations invitation
+              JOIN users owner ON owner.id=invitation.teacher AND owner.role='teacher'
+              WHERE invitation.email=users.email AND invitation.code_hash=? AND invitation.expires>?
+            ) WHERE id=? AND role='student' AND teacher IS NULL
+              AND EXISTS (SELECT 1 FROM invitations invitation
+                JOIN users owner ON owner.id=invitation.teacher AND owner.role='teacher'
+                WHERE invitation.email=users.email AND invitation.code_hash=? AND invitation.expires>?)`,
+      args: [hash, now, user.id, hash, now] },
+    { sql: 'DELETE FROM invitations WHERE email=? AND code_hash=? AND changes()=1', args: [user.email, hash] }
+  ], 'write');
+  if (!results[0].rowsAffected) fail(400, 'The invite code is invalid or has expired.');
+  return send(res, publicUser(await get('SELECT id,name,teacher,role FROM users WHERE id=?', user.id)));
+}
 
 function oauthCookie(req, name) {
   return new RegExp('(?:^|;\\s*)' + name + '=([A-Za-z0-9_-]{43})(?:;|$)').exec(req.headers.cookie || '')?.[1];
@@ -414,7 +545,7 @@ function validateAnswers(answers, count) {
 }
 
 async function readingTimer(user, assignment, form) {
-  if (user.teacher === null || assignment.kind !== 'Reading' || !readCdPrompt(assignment.prompt)) fail(403, 'This test has no student timer.');
+  if (user.role !== 'student' || assignment.kind !== 'Reading' || !readCdPrompt(assignment.prompt)) fail(403, 'This test has no student timer.');
   const id = assignment.id;
   const student = user.id;
   const now = Date.now();
@@ -426,12 +557,15 @@ async function readingTimer(user, assignment, form) {
   }
   if (form.action === 'start') {
     if (form.mode !== undefined && !['practice', 'mock'].includes(form.mode)) fail(400, 'Choose Practice or Mock mode.');
+    const stage = await mockPacks.stageState(user.id, id);
+    if (stage && (!stage.deadline || form.mode !== 'mock')) fail(409, 'Start this Reading section from Full Mock.');
+    const deadline = stage?.deadline ?? now + readingDuration;
     const start = {
       sql: `INSERT OR IGNORE INTO reading_attempts (assignment,student,deadline,remaining,answers)
-        SELECT id,?,?,?,? FROM assignments WHERE id=? AND teacher=? AND kind=? AND level=? AND keys=? AND prompt=?
+        SELECT id,?,?,?,? FROM assignments WHERE id=? AND teacher IS ? AND kind=? AND level=? AND keys=? AND prompt=?
         AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=assignments.id AND student=?)`,
-      args: [student, now + readingDuration, readingDuration, JSON.stringify(Array(count).fill('')),
-        id, user.teacher, assignment.kind, assignment.level, assignment.keys, assignment.prompt, student]
+      args: [student, deadline, Math.max(0, deadline - now), JSON.stringify(Array(count).fill('')),
+        id, assignment.teacher, assignment.kind, assignment.level, assignment.keys, assignment.prompt, student]
     };
     if (form.mode === 'mock') {
       // The second statement creates a marker only if this transaction created the attempt.
@@ -461,6 +595,20 @@ async function readingTimer(user, assignment, form) {
   }
   if (attempt.mock && ['pause', 'resume'].includes(form.action)) fail(409, 'Mock tests cannot be paused or resumed.');
   return result;
+}
+
+async function saveReview(assignment, student, form) {
+  if (!['Writing', 'Speaking'].includes(assignment.kind)) fail(400, 'This assignment is graded automatically.');
+  const validBand = value => typeof value === 'number' && value >= 0 && value <= 9 && Number.isInteger(value * 2);
+  const criteria = form.criteria;
+  let band = form.band;
+  if (assignment.kind === 'Writing') {
+    if (!Array.isArray(criteria) || criteria.length !== criteriaKeys.length || !criteria.every(validBand)) fail(400, 'Enter a band score from 0 to 9 for each criterion.');
+    band = Math.round(criteria.reduce((sum, value) => sum + value, 0) / criteriaKeys.length * 2) / 2;
+  }
+  if (!validBand(band)) fail(400, 'Enter a band score from 0 to 9.');
+  await run('UPDATE submissions SET band=?,criteria=?,feedback=? WHERE assignment=? AND student=?', band, assignment.kind === 'Writing' ? JSON.stringify(criteria) : null, String(form.feedback || '').slice(0, 10000), assignment.id, student);
+  return { band };
 }
 
 async function handleAdmin(req, res, path) {
@@ -512,8 +660,8 @@ async function handleAdmin(req, res, path) {
   }
 
   const owner = teacherEmail
-    ? await get('SELECT id FROM users WHERE email=? AND teacher IS NULL', teacherEmail)
-    : await get('SELECT id FROM users WHERE teacher IS NULL ORDER BY id LIMIT 1');
+    ? await get("SELECT id FROM users WHERE email=? AND role='teacher'", teacherEmail)
+    : await get("SELECT id FROM users WHERE role='teacher' ORDER BY id LIMIT 1");
   if (!owner) fail(503, 'The teacher workspace is unavailable.');
   if (path === '/api/admin/demo-student' && ['GET', 'POST'].includes(req.method)) {
     const email = 'demo.student@walker.test';
@@ -523,7 +671,7 @@ async function handleAdmin(req, res, path) {
     const { password } = await body(req);
     if (!validPassword(password)) fail(400, 'Choose a password with 12–200 characters.');
     const result = await db.batch([
-      { sql: 'INSERT OR IGNORE INTO users(name,email,password,teacher) VALUES (?,?,?,?)',
+      { sql: "INSERT OR IGNORE INTO users(name,email,password,teacher,role) VALUES (?,?,?,?,'student')",
         args: ['Demo Student', email, passwordHash(password), owner.id] },
       { sql: 'INSERT INTO demo_students (teacher,student) SELECT ?,id FROM users WHERE email=? AND changes()=1',
         args: [owner.id, email] }
@@ -534,6 +682,39 @@ async function handleAdmin(req, res, path) {
       return send(res, { email, exists: true });
     }
     return send(res, { email, exists: true }, 201);
+  }
+  if (path === '/api/admin/catalog') {
+    if (req.method === 'GET') return send(res, { items: await catalog.adminItems(), plan: await catalog.plan(),
+      orders: await catalog.adminOrders(), packs: await mockPacks.adminList(), reviews: await all(`SELECT s.assignment,s.student,u.name AS studentName,
+        a.title,a.kind,s.response,(s.audio IS NOT NULL) AS hasAudio,s.band,s.criteria,s.feedback
+        FROM submissions s JOIN assignments a ON a.id=s.assignment JOIN users u ON u.id=s.student
+        WHERE a.teacher IS NULL AND a.kind IN ('Writing','Speaking') ORDER BY s.submitted DESC LIMIT 100`) });
+    if (req.method === 'POST') {
+      const form = await body(req);
+      return send(res, await catalog.publish(owner.id, form.sourceId, form), 201);
+    }
+  }
+  const review = /^\/api\/admin\/catalog\/(\d+)\/reviews\/(\d+)(\/audio)?$/.exec(path);
+  if (review) {
+    const assignment = await get('SELECT id,kind FROM assignments WHERE id=? AND teacher IS NULL', Number(review[1]));
+    if (!assignment) fail(404, 'Catalog test not found.');
+    const student = Number(review[2]);
+    const submission = await get('SELECT audio,audio_type FROM submissions WHERE assignment=? AND student=?', assignment.id, student);
+    if (!submission) fail(404, 'Submission not found.');
+    if (review[3] && req.method === 'GET' && submission.audio) {
+      return res.writeHead(200, { 'Content-Type': submission.audio_type }).end(Buffer.from(submission.audio));
+    }
+    if (!review[3] && req.method === 'POST') return send(res, await saveReview(assignment, student, await body(req)));
+  }
+  const unpublish = /^\/api\/admin\/catalog\/(\d+)\/unpublish$/.exec(path);
+  if (unpublish && req.method === 'POST') return send(res, await catalog.unpublish(Number(unpublish[1])) || {});
+  if (path === '/api/admin/mock-packs' && req.method === 'POST') {
+    return send(res, await mockPacks.create(await body(req)), 201);
+  }
+  if (path === '/api/admin/pro-plan' && req.method === 'POST') return send(res, await catalog.configurePlan(await body(req)) || {});
+  const orderDecision = /^\/api\/admin\/orders\/(\d+)$/.exec(path);
+  if (orderDecision && req.method === 'POST') {
+    return send(res, await catalog.decideOrder(Number(orderDecision[1]), await body(req)) || {});
   }
   if (path === '/api/admin/assignments') {
     if (req.method === 'GET') {
@@ -577,7 +758,7 @@ export async function handler(req, res) {
       : url.pathname;
     const post = req.method === 'POST';
     if (post && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) fail(415, 'Send a JSON request.');
-    const pageRoute = /^\/(?:admin|login|dashboard|pricing|settings|mock-tests(?:\/\d+)?|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(path);
+    const pageRoute = /^\/(?:admin|login|dashboard|pricing|settings|mock-tests(?:\/\d+)?|library(?:\/\d+)?|billing|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(path);
     const asset = publicFiles[pageRoute ? '/' : path];
     if (req.method === 'GET' && Array.isArray(asset)) {
       const [name, contentType] = asset;
@@ -597,10 +778,10 @@ export async function handler(req, res) {
     const oauthRoute = /^\/api\/oauth\/(google|telegram)\/(start|callback)$/.exec(path);
     if (oauthRoute) return await handleOAuth(req, res, url, oauthRoute[1], oauthRoute[2], token);
     if (path === '/api/session' && !post) {
-      const user = token && await get('SELECT u.id,u.name,u.teacher FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?', token, Date.now());
+      const user = token && await get('SELECT u.id,u.name,u.email,u.teacher,u.role FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?', token, Date.now());
       const ticket = oauthCookie(req, 'walker_link');
       const pending = ticket && await get('SELECT provider FROM oauth_links_pending WHERE key=? AND expires>?', oauthDigest(ticket), Date.now());
-      return send(res, { user: user || null, demo, maxUpload: fileLimit,
+      return send(res, { user: user ? publicUser(user) : null, demo, maxUpload: fileLimit,
         providers: ['google', 'telegram'].filter(name => providerConfig(name)), oauthLink: pending?.provider || null });
     }
     if (path === '/api/login' && post) {
@@ -620,6 +801,8 @@ export async function handler(req, res) {
       await createSession(res, user, token);
       return send(res, publicUser(user));
     }
+    if (path === '/api/signup' && post) return await handleSignup(req, res);
+    if (path === '/api/verify-email' && post) return await handleEmailVerification(req, res, token);
     if (path === '/api/register' && post) {
       const { email, code, password } = await body(req);
       const address = emailAddress(email);
@@ -628,8 +811,10 @@ export async function handler(req, res) {
       }
       const hash = invitationHash(code.trim());
       const results = await db.batch([
-        { sql: `INSERT OR IGNORE INTO users(name,email,password,teacher)
-                SELECT name,email,?,teacher FROM invitations WHERE email=? AND code_hash=? AND expires>?`,
+        { sql: `INSERT OR IGNORE INTO users(name,email,password,teacher,role)
+                SELECT name,email,?,teacher,'student' FROM invitations
+                WHERE email=? AND code_hash=? AND expires>?
+                  AND teacher IN (SELECT id FROM users WHERE role='teacher')`,
           args: [passwordHash(password), address, hash, Date.now()] },
         { sql: 'DELETE FROM invitations WHERE email=? AND code_hash=? AND changes() > 0', args: [address, hash] }
       ], 'write');
@@ -642,15 +827,29 @@ export async function handler(req, res) {
       setCookie(res, 'walker_link', '', 0);
       return send(res, {});
     }
-    const user = token && await get('SELECT u.id,u.name,u.teacher FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?', token, Date.now());
+    const user = token && await get('SELECT u.id,u.name,u.email,u.teacher,u.role FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?', token, Date.now());
     if (!user) fail(401, 'Sign in to continue.');
-    const isTeacher = user.teacher === null;
+    if (path === '/api/join-class' && post) return await joinClass(req, res, user);
+    const isTeacher = user.role === 'teacher';
     if (path === '/api/dashboard' && !post) {
-      const assignments = (await all('SELECT ' + assignmentColumns + ' FROM assignments WHERE teacher=? ORDER BY id DESC', user.teacher ?? user.id))
+      const owner = isTeacher ? user.id : user.teacher;
+      const library = isTeacher ? [] : (await catalog.list(user.id)).map(({ visibility, access, ...row }) =>
+        ({ ...row, access: visibility, available: Boolean(access) }));
+      const pro = isTeacher ? null : await catalog.proAccess(user.id);
+      const packs = isTeacher ? [] : await mockPacks.list(user.id, pro.active);
+      const packSlots = new Set(packs.flatMap(pack => pack.stages.filter(stage => stage.deadline !== null || stage.submitted)
+        .map(stage => stage.assignmentId)));
+      const published = isTeacher ? [] : await catalog.assignmentIds(user.id);
+      const catalogIds = new Set(published);
+      const classroom = owner === null ? [] : await all('SELECT ' + assignmentColumns + ' FROM assignments WHERE teacher=? ORDER BY id DESC', owner);
+      const accessible = [...new Set([...published, ...packSlots])];
+      const catalogAssignments = accessible.length ? await all('SELECT ' + assignmentColumns + ' FROM assignments WHERE id IN (' +
+        accessible.map(() => '?').join(',') + ') ORDER BY id DESC', ...accessible) : [];
+      const assignments = [...classroom, ...catalogAssignments]
         .map(({ keys, ...row }) => {
           const cd = row.kind === 'Reading' ? readCdPrompt(row.prompt) : null;
           const keyList = JSON.parse(keys);
-          return { ...row, prompt: cd ? '' : row.prompt, cd, questions: keyList.length, keys: keyList };
+          return { ...row, catalog: catalogIds.has(row.id) || packSlots.has(row.id), fullMock: packSlots.has(row.id), prompt: cd ? '' : row.prompt, cd, questions: keyList.length, keys: keyList };
         });
       const students = isTeacher ? await all('SELECT id,name,email FROM users WHERE teacher=? ORDER BY name', user.id) : [];
       const submissions = isTeacher
@@ -662,12 +861,20 @@ export async function handler(req, res) {
           EXISTS (SELECT 1 FROM reading_mock_attempts mock
                   WHERE mock.assignment=attempt.assignment AND mock.student=attempt.student) AS mock
         FROM reading_attempts attempt JOIN assignments a ON a.id=attempt.assignment
-        WHERE attempt.student=? AND a.teacher=?
+        WHERE attempt.student=?
           AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.student=attempt.student AND s.assignment=attempt.assignment)
-        ORDER BY attempt.deadline DESC, attempt.assignment DESC`, user.id, user.teacher))
+        ORDER BY attempt.deadline DESC, attempt.assignment DESC`, user.id))
+        .filter(attempt => byAssignment.has(attempt.assignment))
         .map(attempt => ({ assignment: attempt.assignment, ...readingAttemptState(attempt) }));
       const started = readingAttempts.find(attempt => attempt.paused || attempt.remaining > 0);
-      return send(res, { assignments: isTeacher ? assignments : assignments.map(({ keys, ...assignment }) => assignment),
+      const plan = isTeacher ? null : await catalog.plan();
+      const billing = isTeacher ? null : {
+        pro: plan ? { price: plan.price, currency: plan.currency, days: plan.durationDays } : null,
+        proUntil: pro.expiresAt ?? null,
+        orders: await catalog.studentOrders(user.id),
+        paymentInstructions: await catalog.paymentInstructions()
+      };
+      return send(res, { library, billing, packs, assignments: isTeacher ? assignments : assignments.map(({ keys, ...assignment }) => assignment),
         students, submissions: results, startedAssignment: started?.assignment ?? null, readingAttempts });
     }
     if (path === '/api/invitations' && post) {
@@ -675,16 +882,71 @@ export async function handler(req, res) {
       const { name, email } = await body(req);
       const address = emailAddress(email);
       if (typeof name !== 'string' || !name.trim() || name.length > 100 || !validEmail(address)) fail(400, 'Check the name and email address.');
-      if (await get('SELECT 1 FROM users WHERE email=?', address)) fail(409, 'An account already exists for this email.');
+      const account = await get('SELECT role,teacher FROM users WHERE email=?', address);
+      if (account && (account.role !== 'student' || account.teacher !== null)) {
+        fail(409, 'This email belongs to a teacher or a student already enrolled in a class.');
+      }
       const existing = await get('SELECT teacher,expires FROM invitations WHERE email=?', address);
       if (existing && existing.teacher !== user.id && existing.expires > Date.now()) fail(409, 'An invitation already exists for this email.');
       const code = randomBytes(18).toString('base64url');
       const expires = Date.now() + 7 * 24 * 60 * 60 * 1000;
-      await run(`
-        INSERT INTO invitations(email,name,teacher,code_hash,expires) VALUES (?,?,?,?,?)
+      const result = await run(`
+        INSERT INTO invitations(email,name,teacher,code_hash,expires)
+        SELECT ?,?,?,?,? WHERE NOT EXISTS (
+          SELECT 1 FROM users WHERE email=? AND (role!='student' OR teacher IS NOT NULL)
+        )
         ON CONFLICT(email) DO UPDATE SET name=excluded.name,teacher=excluded.teacher,code_hash=excluded.code_hash,expires=excluded.expires
-      `, address, name.trim(), user.id, invitationHash(code), expires);
+        WHERE invitations.teacher=excluded.teacher OR invitations.expires<=?
+      `, address, name.trim(), user.id, invitationHash(code), expires, address, Date.now());
+      if (!result.rowsAffected) fail(409, 'This email is already enrolled or has an active invitation.');
       return send(res, { email: address, code }, 201);
+    }
+    if (!isTeacher && path === '/api/orders' && post) {
+      return send(res, await catalog.createOrder(user.id, await body(req)), 201);
+    }
+    const payment = /^\/api\/orders\/(\d+)\/payment$/.exec(path);
+    if (!isTeacher && payment && post) {
+      return send(res, await catalog.submitPayment(user.id, Number(payment[1]), await body(req)) || {});
+    }
+    const packAction = /^\/api\/full-mocks\/(\d+)\/(start|stage)$/.exec(path);
+    if (packAction && post && !isTeacher) {
+      const id = Number(packAction[1]);
+      if (packAction[2] === 'start') {
+        return send(res, await mockPacks.start(user.id, id, (await catalog.proAccess(user.id)).active));
+      }
+      const { assignmentId } = await body(req);
+      const packs = await mockPacks.list(user.id, (await catalog.proAccess(user.id)).active);
+      const pack = packs.find(item => item.id === id);
+      if (!pack?.started || !pack.stages.some(stage => stage.assignmentId === assignmentId)) fail(404, 'Mock section not found.');
+      const stage = await mockPacks.beginStage(user.id, assignmentId);
+      if (stage.kind === 'Reading') {
+        await readingTimer(user, await scopedAssignment(user, assignmentId), { action: 'start', mode: 'mock' });
+      }
+      return send(res, stage);
+    }
+    const mockStage = /^\/api\/assignments\/(\d+)\/mock-stage$/.exec(path);
+    if (mockStage && post && !isTeacher) {
+      const assignment = await scopedAssignment(user, Number(mockStage[1]));
+      const stage = await mockPacks.stageState(user.id, assignment.id);
+      if (!stage?.deadline || stage.kind === 'Reading') fail(404, 'Mock section not found.');
+      const form = await body(req);
+      if (form.action === 'save') {
+        if (stage.deadline <= Date.now() || stage.submitted) fail(409, 'This section has ended.');
+        let draft;
+        if (assignment.kind === 'Listening') {
+          validateAnswers(form.answers, JSON.parse(assignment.keys).length);
+          draft = { answers: form.answers };
+        } else if (assignment.kind === 'Writing') {
+          if (typeof form.response !== 'string' || form.response.length > 40000) fail(400, 'Check your response length.');
+          draft = { response: form.response };
+        } else fail(400, 'Speaking recordings are uploaded when submitted.');
+        await run(`INSERT INTO mock_stage_drafts(assignment,student,response) VALUES(?,?,?)
+          ON CONFLICT(assignment,student) DO UPDATE SET response=excluded.response`, assignment.id, user.id, JSON.stringify(draft));
+        return send(res, {});
+      }
+      if (form.action !== 'status') fail(400, 'Unknown mock stage action.');
+      const draft = await get('SELECT response FROM mock_stage_drafts WHERE assignment=? AND student=?', assignment.id, user.id);
+      return send(res, { ...stage, remaining: Math.max(0, stage.deadline - Date.now()), draft: draft ? JSON.parse(draft.response) : {} });
     }
     if (path === '/api/assignments' && post) fail(403, 'Manage assignments in the admin panel.');
     const attachment = /^\/api\/assignments\/(\d+)\/(pdf|audio)$/.exec(path);
@@ -703,8 +965,15 @@ export async function handler(req, res) {
     if (submit && post) {
       if (isTeacher) fail(403, 'Only students can submit assignments.');
       const assignment = await scopedAssignment(user, Number(submit[1]));
-      const form = await body(req);
+      let form = await body(req);
       const keys = JSON.parse(assignment.keys);
+      const stage = await mockPacks.stageState(user.id, assignment.id);
+      const expired = stage?.deadline != null && stage.deadline <= Date.now();
+      if (stage && !stage.deadline) fail(409, 'Start this mock section first.');
+      if (expired && assignment.kind !== 'Reading') {
+        const draft = await get('SELECT response FROM mock_stage_drafts WHERE assignment=? AND student=?', assignment.id, user.id);
+        form = draft ? JSON.parse(draft.response) : { answers: Array(keys.length).fill('') };
+      }
       let raw = null;
       let band = null;
       let audio = null;
@@ -723,10 +992,10 @@ export async function handler(req, res) {
         if (keys.length === 40) band = benchmarks[assignment.kind === 'Listening' ? 'Listening' : assignment.level].find(([minimum]) => raw >= minimum)[1];
       } else if (assignment.kind === 'Speaking') {
         audio = file(form.audio, 'audio');
-        if (!audio) fail(400, 'Upload your audio response.');
+        if (!audio && !expired) fail(400, 'Upload your audio response.');
       } else {
         response = String(form.response || '').trim();
-        if (!response || response.length > 40000) fail(400, 'Enter your writing response.');
+        if ((!response && !expired) || response.length > 40000) fail(400, 'Enter your writing response.');
       }
       const result = await run(`INSERT OR IGNORE INTO submissions(assignment,student,response,audio,audio_type,raw,band)
         SELECT id,?,?,?,?,?,? FROM assignments WHERE id=? AND kind=? AND level=? AND keys=? AND prompt=?`,
@@ -744,18 +1013,7 @@ export async function handler(req, res) {
       if (action === 'audio' && !post && row.audio) return res.writeHead(200, { 'Content-Type': row.audio_type }).end(Buffer.from(row.audio));
       if (action === 'review' && post) {
         requireTeacher(user);
-        if (!['Writing', 'Speaking'].includes(assignment.kind)) fail(400, 'This assignment is graded automatically.');
-        const form = await body(req);
-        const validBand = value => typeof value === 'number' && value >= 0 && value <= 9 && Number.isInteger(value * 2);
-        const criteria = form.criteria;
-        let band = form.band;
-        if (assignment.kind === 'Writing') {
-          if (!Array.isArray(criteria) || criteria.length !== criteriaKeys.length || !criteria.every(validBand)) fail(400, 'Enter a band score from 0 to 9 for each criterion.');
-          band = Math.round(criteria.reduce((sum, value) => sum + value, 0) / criteriaKeys.length * 2) / 2;
-        }
-        if (!validBand(band)) fail(400, 'Enter a band score from 0 to 9.');
-        await run('UPDATE submissions SET band=?,criteria=?,feedback=? WHERE assignment=? AND student=?', band, assignment.kind === 'Writing' ? JSON.stringify(criteria) : null, String(form.feedback || '').slice(0, 10000), assignment.id, Number(studentId));
-        return send(res, { band });
+        return send(res, await saveReview(assignment, Number(studentId), await body(req)));
       }
     }
     fail(404, 'Page not found.');

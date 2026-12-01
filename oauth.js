@@ -23,7 +23,7 @@ export const oauthToken = () => randomBytes(32).toString('base64url');
 export const oauthDigest = value => createHash('sha256').update(value).digest('base64url');
 
 export function workspacePath(value) {
-  return typeof value === 'string' && /^\/(?:dashboard|mock-tests(?:\/\d+)?|pricing|settings|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(value)
+  return typeof value === 'string' && /^\/(?:dashboard|mock-tests(?:\/\d+)?|library(?:\/\d+)?|billing|pricing|settings|assignments(?:\/(?:listening|reading|writing|speaking|\d+))?|students(?:\/\d+)?|results(?:\/\d+\/\d+)?)\/?$/.test(value)
     ? value : '/dashboard';
 }
 
