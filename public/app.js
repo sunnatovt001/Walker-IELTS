@@ -87,6 +87,10 @@ function showRoute() {
     landing();
     return;
   }
+  if (route.page === 'pricing' && (!user || teacher())) {
+    void showPublicPricing();
+    return;
+  }
   if (!user && route.page === 'not-found') {
     document.title = 'Page not found | Walker IELTS';
     app.innerHTML = '<main class="content"><section class="workspace-panel connection-error">' +
@@ -173,7 +177,7 @@ function landing() {
   document.title = 'Walker IELTS | Practice and progress';
   app.innerHTML = '<div class="landing"><picture class="landing-desk"><source media="(max-width:680px)" srcset="/landing-desk-mobile.webp"><img src="/landing-desk.webp" width="1448" height="1086" alt="" fetchpriority="high"></picture><header class="landing-header"><div class="landing-width landing-bar">' +
     '<a href="/" class="landing-brand" aria-label="Walker IELTS home">' + brand + '</a>' +
-    '<nav aria-label="Main navigation"><a href="#skills" class="landing-nav-link">Explore skills</a>' +
+    '<nav aria-label="Main navigation"><a href="/pricing" data-route class="landing-price-link">Pricing</a><a href="#skills" class="landing-nav-link">Explore skills</a>' +
     link(entry, user ? 'Dashboard' : 'Sign in', 'accent', 'arrow') + '</nav></div></header>' +
     '<main><section class="landing-hero"><div class="landing-width landing-hero-grid"><div class="landing-intro">' +
     '<h1>Build your IELTS skills.<br><em><span class="hero-underline">With</span> your <mark class="hero-marker">teacher</mark>.</em></h1>' +
@@ -401,6 +405,7 @@ const assignmentDate = new Intl.DateTimeFormat('en-GB', {
 });
 
 function studentDashboard() {
+  const independent = user.teacher == null;
   const submitted = new Set(dashboard.submissions.map(row => row.assignment));
   const open = dashboard.assignments.filter(assignment => !submitted.has(assignment.id));
   const started = open.find(assignment => assignment.id === dashboard.startedAssignment);
@@ -415,11 +420,11 @@ function studentDashboard() {
     (started ? '' : '<p>Choose a task and start practising.</p>') +
     (started ? link(resumePath + '/' + started.id, 'Resume', 'accent', 'arrow') :
       link(startPath, user.teacher == null ? 'Browse library' : 'View assignments', 'accent', 'arrow')) + '</div></section>' +
-    '<section class="workspace-panel student-due"><div class="workspace-panel-heading"><h2>Due next</h2>' +
+    (independent ? '' : '<section class="workspace-panel student-due"><div class="workspace-panel-heading"><h2>Due next</h2>' +
     link('/assignments', 'View assignments', 'light', 'next') + '</div>' +
-    (due.length ? due.map(assignmentRow).join('') : empty('No upcoming assignments with a due date.')) + '</section>' +
+    (due.length ? due.map(assignmentRow).join('') : empty('No upcoming assignments with a due date.')) + '</section>') +
     '<nav class="student-skill-grid" aria-label="Skills">' + kinds.map(kind =>
-      '<a href="' + skillPath(kind) + '" data-route>' + tile(kind.toLowerCase(), 'blue-soft') +
+      '<a href="' + (independent ? pathsByPage.library + '?skill=' + kind.toLowerCase() : skillPath(kind)) + '" data-route>' + tile(kind.toLowerCase(), 'blue-soft') +
       '<strong>' + kind + '</strong>' + icon('next', 16) + '</a>').join('') + '</nav>' +
     '<section class="workspace-panel student-recent"><div class="workspace-panel-heading"><h2>Recent results</h2>' +
     (recent.length ? link('/results', 'View all', 'light', 'next') : '') + '</div>' +
@@ -667,14 +672,17 @@ function libraryCards(items) {
 
 function library() {
   const items = dashboard.library || [];
+  const filter = new URLSearchParams(location.search).get('skill');
+  const initialSkill = kinds.find(kind => kind.toLowerCase() === filter);
+  const visible = initialSkill ? items.filter(item => item.kind === initialSkill) : items;
   return featurePage('Library', 'Browse independent IELTS practice for all four skills.',
     (items.length ? '<div class="teacher-result-filters library-filters" role="group" aria-label="Filter library">' +
       '<label>Skill<select name="skill"><option value="">All skills</option>' +
-      kinds.map(kind => '<option>' + kind + '</option>').join('') + '</select></label>' +
+      kinds.map(kind => '<option' + (kind === initialSkill ? ' selected' : '') + '>' + kind + '</option>').join('') + '</select></label>' +
       '<label>Access<select name="access"><option value="">All access types</option>' +
       Object.entries(accessLabels).map(([key, label]) => '<option value="' + key + '">' + label + '</option>').join('') +
       '</select></label></div>' : '') + '<div class="student-feature-grid" data-library-cards>' +
-    (libraryCards(items) || '<section class="workspace-panel">' + empty('No practice materials are available yet.') + '</section>') + '</div>');
+    (libraryCards(visible) || '<section class="workspace-panel">' + empty(initialSkill ? 'No ' + initialSkill.toLowerCase() + ' materials are available yet.' : 'No practice materials are available yet.') + '</section>') + '</div>');
 }
 
 function bindLibraryFilters() {
@@ -734,22 +742,52 @@ function mocks() {
 }
 
 function pricing() {
-  const pro = dashboard.billing?.pro;
-  const proUntil = dashboard.billing?.proUntil;
+  return pricingContent(dashboard.billing, true);
+}
+
+async function showPublicPricing() {
+  document.title = 'Pricing | Walker IELTS';
+  app.innerHTML = '<main class="content"><div class="workspace-panel connection-error">' +
+    link('/', 'Back to home', 'light') + '<p role="status">Loading pricing…</p></div></main>';
+  const view = app.firstElementChild;
+  try {
+    const billing = await api('pricing');
+    if (!view.isConnected) return;
+    view.innerHTML = '<p>' + link('/', 'Back to home', 'light') + '</p>' + pricingContent(billing, false);
+  } catch (error) {
+    if (!view.isConnected) return;
+    view.querySelector('[role=status]').textContent = 'Pricing is temporarily unavailable. Please try again.';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn light';
+    retry.textContent = 'Retry';
+    retry.onclick = showPublicPricing;
+    view.append(retry);
+  }
+}
+
+function pricingContent(billing, student) {
+  const pro = billing?.pro;
+  const proUntil = billing?.proUntil;
+  const freeAction = student ? link(pathsByPage.library, 'Browse library', 'light', 'arrow') :
+    link(user ? pathsByPage.home : '/login?next=%2Flibrary', user ? 'Open dashboard' : 'Get started', 'light', 'arrow');
   const active = proUntil && new Date(proUntil).getTime() > Date.now();
+  const proAction = student
+    ? (pro && !active && !pendingOrder('pro') ? action('buy-pro', 'Request Pro access', 'accent', 'arrow') : '') +
+      link(pathsByPage.billing, 'View billing', 'light')
+    : pro && !user ? link('/login?next=%2Fpricing', 'Sign in to get Pro', 'accent', 'arrow') : '';
   return featurePage('Pricing', 'Explore the practice options for your Walker IELTS account.',
     '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('check', 'blue-soft') +
     '<h2>Free practice</h2><p class="student-feature-meta">Included with your student account</p>' +
     '<ul><li>Free materials in the Library</li><li>Teacher assignments and feedback when you join a class</li>' +
     '<li>Scores and answer review</li></ul><div class="student-feature-actions">' +
-    link(pathsByPage.library, 'Browse library', 'light', 'arrow') + '</div></section>' +
+    freeAction + '</div></section>' +
     '<section class="workspace-panel student-feature-card">' + tile('pricing', 'red-soft') +
     '<h2>Pro Full Pack</h2><p class="student-feature-meta">' + (pro
       ? esc(displayPrice(pro.price, pro.currency)) + ' · ' + pro.days + ' days'
       : 'Pricing to be announced') + '</p><p>Practice with materials marked Pro Full Pack in the Library.</p>' +
     (active ? '<p role="status">Active until ' + esc(assignmentDate.format(new Date(proUntil))) + '.</p>' : '') +
-    '<div class="student-feature-actions">' + (pro && !active && !pendingOrder('pro') ? action('buy-pro', 'Request Pro access', 'accent', 'arrow') : '') +
-    link(pathsByPage.billing, 'View billing', 'light') + '</div></section></div>');
+    (proAction ? '<div class="student-feature-actions">' + proAction + '</div>' : '') + '</section></div>');
 }
 
 const orderStatuses = {
@@ -1881,7 +1919,7 @@ async function handleAction(event) {
     }
     const detail = Boolean(route.assignment || route.student || route.result);
     if (detail) detailTrigger = { path: anchor.pathname, from: location.pathname, skill: readRoute().skill };
-    navigate(anchor.pathname, { detail });
+    navigate(anchor.pathname + anchor.search, { detail });
     return;
   }
   const key = event.target.closest('[data-action]')?.dataset.action;

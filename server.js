@@ -517,6 +517,7 @@ function answerReview(submission, assignment) {
   return { ...submission, checks };
 }
 
+const databaseNow = "ROUND((julianday('now') - 2440587.5) * 86400000)";
 const readingDuration = 60 * 60 * 1000;
 const isMockAttemptSql = `EXISTS (SELECT 1 FROM reading_mock_attempts mock
   WHERE mock.assignment=reading_attempts.assignment AND mock.student=reading_attempts.student)`;
@@ -584,7 +585,10 @@ async function readingTimer(user, assignment, form) {
       await run('UPDATE reading_attempts SET remaining=deadline-?,deadline=NULL,answers=? WHERE assignment=? AND student=? AND deadline>? AND NOT ' + isMockAttemptSql,
         now, answers, id, student, now);
     } else {
-      await run('UPDATE reading_attempts SET answers=? WHERE assignment=? AND student=? AND deadline>?', answers, id, student, now);
+      const saved = await run(`UPDATE reading_attempts SET answers=?
+        WHERE assignment=? AND student=? AND deadline>${databaseNow}
+          AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=? AND student=?)`, answers, id, student, id, student);
+      if (!saved.rowsAffected) fail(409, 'This test is paused, ended, or already submitted.');
     }
   } else fail(400, 'Unknown timer action.');
   const attempt = await getReadingAttempt(id, student);
@@ -596,6 +600,75 @@ async function readingTimer(user, assignment, form) {
   if (attempt.mock && ['pause', 'resume'].includes(form.action)) fail(409, 'Mock tests cannot be paused or resumed.');
   return result;
 }
+
+function gradeResponse(assignment, answers, keys) {
+  validateAnswers(answers, keys.length);
+  const raw = gradeAnswers(answers, keys, readCdPrompt(assignment.prompt), normalize).filter(Boolean).length;
+  const scale = benchmarks[assignment.kind === 'Listening' ? 'Listening' : assignment.level];
+  const band = keys.length === 40 ? (scale?.find(([minimum]) => raw >= minimum)?.[1] ?? null) : null;
+  return { raw, band };
+}
+
+function insertSubmission(assignment, student, { response, audio = null, audioType = null, raw, band }, deadline = null) {
+  return run(`INSERT OR IGNORE INTO submissions(assignment,student,response,audio,audio_type,raw,band)
+    SELECT id,?,?,?,?,?,? FROM assignments WHERE id=? AND kind=? AND level=? AND keys=? AND prompt=?
+      AND (? IS NULL OR ?>${databaseNow})`,
+  student, response, audio, audioType, raw, band, assignment.id, assignment.kind,
+  assignment.level, assignment.keys, assignment.prompt, deadline, deadline);
+}
+
+async function finalizeMock(assignment, student, readingAnswers, draftResponse) {
+  const keys = JSON.parse(assignment.keys);
+  const draft = draftResponse ? JSON.parse(draftResponse) : {};
+  let response = '';
+  let raw = null;
+  let band = null;
+  if (keys.length) {
+    const answers = readingAnswers ? JSON.parse(readingAnswers) : draft.answers ?? Array(keys.length).fill('');
+    ({ raw, band } = gradeResponse(assignment, answers, keys));
+    response = JSON.stringify(answers);
+  } else if (assignment.kind !== 'Speaking') {
+    response = String(draft.response ?? '').trim();
+  }
+  return insertSubmission(assignment, student, { response, raw, band });
+}
+
+async function reconcileExpiredMocks({ student = null, assignment = null, limit = 25 } = {}) {
+  const now = Date.now();
+  const expired = await all(`
+    WITH pending AS (
+      SELECT t.assignment,t.student,t.deadline FROM mock_pack_stage_timers t
+      WHERE t.deadline<=?1 AND (?2 IS NULL OR t.student=?2) AND (?3 IS NULL OR t.assignment=?3)
+      UNION ALL
+      SELECT r.assignment,r.student,r.deadline FROM reading_attempts r
+      JOIN reading_mock_attempts marker ON marker.assignment=r.assignment AND marker.student=r.student
+      WHERE r.deadline<=?1 AND (?2 IS NULL OR r.student=?2) AND (?3 IS NULL OR r.assignment=?3)
+        AND NOT EXISTS (SELECT 1 FROM mock_pack_stage_timers t WHERE t.assignment=r.assignment AND t.student=r.student)
+    ), batch AS (
+      SELECT * FROM pending p
+      WHERE NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment=p.assignment AND s.student=p.student)
+      ORDER BY deadline,assignment,student LIMIT ?4
+    )
+    SELECT a.id,a.kind,a.level,a.keys,a.prompt,b.student,r.answers AS readingAnswers,d.response AS draftResponse
+    FROM batch b JOIN assignments a ON a.id=b.assignment
+    LEFT JOIN reading_attempts r ON r.assignment=b.assignment AND r.student=b.student
+    LEFT JOIN mock_stage_drafts d ON d.assignment=b.assignment AND d.student=b.student
+  `, now, student, assignment, limit);
+  let finalized = 0;
+  let failed = 0;
+  for (const row of expired) {
+    try {
+      const result = await finalizeMock(row, row.student, row.readingAnswers, row.draftResponse);
+      if (result.rowsAffected) finalized++;
+    } catch (error) {
+      failed++;
+      console.error('Could not finalize mock assignment %s for student %s', row.id, row.student, error);
+    }
+  }
+  return { checked: expired.length, finalized, failed };
+}
+
+const publicPlan = plan => plan ? { price: plan.price, currency: plan.currency, days: plan.durationDays } : null;
 
 async function saveReview(assignment, student, form) {
   if (!['Writing', 'Speaking'].includes(assignment.kind)) fail(400, 'This assignment is graded automatically.');
@@ -772,7 +845,19 @@ export async function handler(req, res) {
       }
       fail(404, 'Page not found.');
     }
+    if (path === '/api/cron/finalize-mocks' && req.method === 'GET') {
+      const secret = process.env.CRON_SECRET;
+      const authorization = req.headers.authorization;
+      if (!secret || typeof authorization !== 'string' ||
+          !timingSafeEqual(Buffer.from(oauthDigest(authorization)), Buffer.from(oauthDigest('Bearer ' + secret)))) {
+        fail(401, 'Unauthorized.');
+      }
+      await databaseReady();
+      const result = await reconcileExpiredMocks();
+      return send(res, result, result.failed ? 500 : 200);
+    }
     await databaseReady();
+    if (path === '/api/pricing' && req.method === 'GET') return send(res, { pro: publicPlan(await catalog.plan()) });
     if (path.startsWith('/api/admin/')) return await handleAdmin(req, res, path);
     const token = cookie(req);
     const oauthRoute = /^\/api\/oauth\/(google|telegram)\/(start|callback)$/.exec(path);
@@ -832,6 +917,7 @@ export async function handler(req, res) {
     if (path === '/api/join-class' && post) return await joinClass(req, res, user);
     const isTeacher = user.role === 'teacher';
     if (path === '/api/dashboard' && !post) {
+      if (!isTeacher) await reconcileExpiredMocks({ student: user.id });
       const owner = isTeacher ? user.id : user.teacher;
       const library = isTeacher ? [] : (await catalog.list(user.id)).map(({ visibility, access, ...row }) =>
         ({ ...row, access: visibility, available: Boolean(access) }));
@@ -869,7 +955,7 @@ export async function handler(req, res) {
       const started = readingAttempts.find(attempt => attempt.paused || attempt.remaining > 0);
       const plan = isTeacher ? null : await catalog.plan();
       const billing = isTeacher ? null : {
-        pro: plan ? { price: plan.price, currency: plan.currency, days: plan.durationDays } : null,
+        pro: publicPlan(plan),
         proUntil: pro.expiresAt ?? null,
         orders: await catalog.studentOrders(user.id),
         paymentInstructions: await catalog.paymentInstructions()
@@ -940,8 +1026,13 @@ export async function handler(req, res) {
           if (typeof form.response !== 'string' || form.response.length > 40000) fail(400, 'Check your response length.');
           draft = { response: form.response };
         } else fail(400, 'Speaking recordings are uploaded when submitted.');
-        await run(`INSERT INTO mock_stage_drafts(assignment,student,response) VALUES(?,?,?)
-          ON CONFLICT(assignment,student) DO UPDATE SET response=excluded.response`, assignment.id, user.id, JSON.stringify(draft));
+        const saved = await run(`INSERT INTO mock_stage_drafts(assignment,student,response)
+          SELECT assignment,student,? FROM mock_pack_stage_timers
+          WHERE assignment=? AND student=? AND deadline>${databaseNow}
+            AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=? AND student=?)
+          ON CONFLICT(assignment,student) DO UPDATE SET response=excluded.response`,
+          JSON.stringify(draft), assignment.id, user.id, assignment.id, user.id);
+        if (!saved.rowsAffected) fail(409, 'This section has ended.');
         return send(res, {});
       }
       if (form.action !== 'status') fail(400, 'Unknown mock stage action.');
@@ -965,42 +1056,51 @@ export async function handler(req, res) {
     if (submit && post) {
       if (isTeacher) fail(403, 'Only students can submit assignments.');
       const assignment = await scopedAssignment(user, Number(submit[1]));
-      let form = await body(req);
+      const form = await body(req);
       const keys = JSON.parse(assignment.keys);
       const stage = await mockPacks.stageState(user.id, assignment.id);
-      const expired = stage?.deadline != null && stage.deadline <= Date.now();
+      const cd = readCdPrompt(assignment.prompt);
+      const attempt = cd ? await getReadingAttempt(assignment.id, user.id) : null;
+      const deadline = stage?.deadline ?? (attempt?.mock ? attempt.deadline : null);
+      const expiredMockScore = async () => {
+        if (deadline === null || deadline > Date.now()) return null;
+        await reconcileExpiredMocks({ student: user.id, assignment: assignment.id, limit: 1 });
+        return await get('SELECT raw,band FROM submissions WHERE assignment=? AND student=?', assignment.id, user.id);
+      };
+
       if (stage && !stage.deadline) fail(409, 'Start this mock section first.');
-      if (expired && assignment.kind !== 'Reading') {
-        const draft = await get('SELECT response FROM mock_stage_drafts WHERE assignment=? AND student=?', assignment.id, user.id);
-        form = draft ? JSON.parse(draft.response) : { answers: Array(keys.length).fill('') };
+      if (deadline !== null && deadline <= Date.now()) {
+        const score = await expiredMockScore();
+        if (!score) fail(409, 'The mock section ended and its result is being finalized.');
+        return send(res, score);
       }
       let raw = null;
       let band = null;
       let audio = null;
       let response = '';
       if (keys.length) {
-        const cd = readCdPrompt(assignment.prompt);
         let answers = form.answers;
         if (cd) {
-          const attempt = await get('SELECT deadline,answers FROM reading_attempts WHERE assignment=? AND student=?', assignment.id, user.id);
           if (!attempt || attempt.deadline === null) fail(409, 'Resume the test before submitting.');
-          if (attempt.deadline <= Date.now()) answers = JSON.parse(attempt.answers);
+          if (attempt.deadline <= Date.now() && deadline === null) answers = JSON.parse(attempt.answers);
         }
-        validateAnswers(answers, keys.length);
+        ({ raw, band } = gradeResponse(assignment, answers, keys));
         response = JSON.stringify(answers);
-        raw = gradeAnswers(answers, keys, cd, normalize).filter(Boolean).length;
-        if (keys.length === 40) band = benchmarks[assignment.kind === 'Listening' ? 'Listening' : assignment.level].find(([minimum]) => raw >= minimum)[1];
       } else if (assignment.kind === 'Speaking') {
         audio = file(form.audio, 'audio');
-        if (!audio && !expired) fail(400, 'Upload your audio response.');
+        if (!audio) fail(400, 'Upload your audio response.');
       } else {
         response = String(form.response || '').trim();
-        if ((!response && !expired) || response.length > 40000) fail(400, 'Enter your writing response.');
+        if (!response || response.length > 40000) fail(400, 'Enter your writing response.');
       }
-      const result = await run(`INSERT OR IGNORE INTO submissions(assignment,student,response,audio,audio_type,raw,band)
-        SELECT id,?,?,?,?,?,? FROM assignments WHERE id=? AND kind=? AND level=? AND keys=? AND prompt=?`,
-        user.id, response, audio, audio ? form.audio.type : null, raw, band, assignment.id, assignment.kind, assignment.level, assignment.keys, assignment.prompt);
-      if (!result.rowsAffected) fail(409, 'You already submitted this assignment, or it changed. Refresh and try again.');
+      const result = await insertSubmission(assignment, user.id, {
+        response, audio, audioType: audio ? form.audio.type : null, raw, band
+      }, deadline);
+      if (!result.rowsAffected) {
+        const score = await expiredMockScore();
+        if (score) return send(res, score);
+        fail(409, 'You already submitted this assignment, or it changed. Refresh and try again.');
+      }
       return send(res, { raw, band }, 201);
     }
     const submission = /^\/api\/submissions\/(\d+)\/(\d+)\/(audio|review)$/.exec(path);

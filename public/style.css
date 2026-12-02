@@ -897,3 +897,14 @@ dialog.cd-exam{
 @media(max-width:480px){
   .student-feature-intro{padding:18px 16px;border-radius:14px}
 }
+
+.landing-price-link{display:inline-flex;align-items:center;min-height:44px;color:#e0eaf6;font-size:14px;font-weight:700;text-decoration:none}
+.landing-price-link:hover{text-decoration:underline}
+.landing-price-link:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+@media(max-width:680px){
+  .landing-header .landing-bar nav{gap:clamp(8px,3vw,18px)}
+}
+.student-overview:not(:has(.student-due)){
+  grid-template-columns:minmax(0,1fr);
+  grid-template-areas:"title" "continue" "skills" "recent";
+}

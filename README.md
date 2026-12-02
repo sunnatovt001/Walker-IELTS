@@ -77,3 +77,7 @@ PDF fayl brauzerda qoladi. Serverga faqat nashr qilinayotgan test yuboriladi. Im
 - Admin tools → Test catalog and payments orqali mavjud topshiriqning alohida nusxasini Free, Individual purchase yoki Pro sifatida nashr qiling. Pro muddati, narxi va qo‘lda to‘lov yo‘riqnomasini shu oynada belgilang.
 - Student to‘lov ma’lumotnomasini Billing’da yuboradi. Pul tushganini provayder yoki bankda tekshirgandan keyin admin buyurtmani tasdiqlaydi. Refund holatini belgilash saytga kirish huquqini yangilaydi, bankdagi qaytarim alohida rasmiylashtiriladi. Boshlangan testlar va natijalar qayta ko‘rish uchun qoladi.
 - Pro Full Mock uchun katalogga to‘rtta skillni nashr qilib, Pro Full Mock packs bo‘limida ularni tanlang. Listening, CD Reading, Writing va Speaking taymerlari mos ravishda 40, 60, 60 va 15 daqiqa. Har bo‘lim o‘zining boshlash tugmasiga ega. Writing va Speaking natijalarini admin katalogdagi review navbatidan baholaydi.
+
+### Mock muddatini serverda yakunlash
+
+Student kabinetini ochganda muddati tugagan Mock urinishlari saqlangan javoblardan yakunlanadi. Vercel fon rejimida ham shu ishni bajarishi uchun Production muhitiga maxfiy `CRON_SECRET` qo‘shing va qayta deploy qiling. Repodagi jadval har kuni 00:00 UTC da ishga tushadi. Tezroq fon yakunlanishi kerak bo‘lsa, Vercel tarifingizga mos jadvaldan foydalaning.
