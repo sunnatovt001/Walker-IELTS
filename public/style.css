@@ -908,3 +908,73 @@ dialog.cd-exam{
   grid-template-columns:minmax(0,1fr);
   grid-template-areas:"title" "continue" "skills" "recent";
 }
+
+/* Teacher workspace */
+.workspace-teacher{
+  --ink:#17202c;--muted:#635951;--line:#dcd0c2;--accent:#941331;
+  --teacher-paper:#faf5ee;--teacher-tint:#f0e8de;
+  background:#f7efe5;
+  background-image:linear-gradient(90deg,transparent 17px,#aa3f4525 17px 18px,transparent 18px),repeating-linear-gradient(0deg,transparent 0 24px,#624c3610 24px 25px);
+  color:var(--ink);
+}
+.workspace-teacher .sidebar{
+  margin:20px 0 20px 20px;top:20px;height:calc(100dvh - 40px);min-height:0;
+  overflow:auto;border-radius:24px;background:#121c29;padding:24px 14px 18px;
+  box-shadow:0 8px 22px #281d191a;
+}
+.workspace-teacher .sidebar .brand{width:min(160px,100%);margin:0 auto 18px}
+.workspace-teacher .sidebar .nav a{min-height:44px;border-radius:10px;text-decoration:none}
+.workspace-teacher .sidebar .nav a.active{background:var(--accent);box-shadow:none}
+.workspace-teacher .sidebar .nav a:hover:not(.active){background:#293547}
+.workspace-teacher .sidebar :is(a,button):focus-visible{outline-color:#ffc2cb}
+.workspace-teacher .workspace-role{background:#293547}
+.workspace-teacher .workspace-dashboard{padding-top:26px}
+.teacher-page-heading{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  gap:12px 24px;margin-bottom:22px;
+}
+.teacher-page-heading h1,.workspace-teacher .workspace-panel h2{
+  font-family:Georgia,serif;font-weight:700;letter-spacing:-.035em;
+}
+.teacher-page-heading h1{font-size:clamp(31px,4.1vw,55px);line-height:1.08}
+.teacher-page-heading p{margin-top:8px;color:var(--muted);line-height:1.5}
+.teacher-page-heading .btn{min-height:44px}
+.teacher-home-grid{
+  display:grid;grid-template-columns:minmax(0,1.65fr) minmax(250px,1fr);gap:16px;align-items:start;
+}
+.workspace-teacher .workspace-panel{background:var(--teacher-paper);border-color:var(--line);padding:clamp(12px,1.5vw,20px)}
+.workspace-teacher .workspace-panel h2{font-size:clamp(22px,2.35vw,32px)}
+.workspace-teacher .workspace-table :is(th,td){border-color:var(--line)}
+.workspace-teacher .workspace-table thead th{background:var(--teacher-tint)}
+.workspace-teacher .workspace-panel .btn.light{background:transparent;border-color:#b15b6a;color:#781127}
+.workspace-teacher .workspace-empty{background:transparent;min-height:clamp(112px,15vw,230px)}
+.workspace-teacher .workspace-empty .tile-icon{border:1px solid #bc5968;border-radius:50%;background:transparent;color:#941331;width:49px;height:49px}
+.workspace-teacher .workspace-empty strong{font:700 clamp(21px,2.3vw,30px)/1.1 Georgia,serif}
+.teacher-overview .workspace-stats{display:grid;grid-template-columns:1fr;margin:0;gap:6px}
+.teacher-overview .stat{background:var(--teacher-tint);border:0;padding:7px 10px;min-width:0}
+.teacher-overview .stat .tile-icon{display:grid;width:29px;height:29px;background:transparent;color:var(--ink)}
+.teacher-overview .stat>div:last-child{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:1}
+.teacher-overview .stat strong{font-size:19px}
+.teacher-overview-photo{display:block;width:100%;height:auto;aspect-ratio:2/1;object-fit:cover;border-radius:11px;margin:14px 0}
+.teacher-overview .workspace-skills{gap:5px}
+.teacher-overview .workspace-skills a{padding:5px 9px;background:var(--teacher-tint);border-color:transparent}
+.teacher-overview .workspace-skills a:hover{border-color:#b15b6a}
+.teacher-overview .workspace-skills .tile-icon{width:29px;height:29px;background:transparent;color:var(--ink)}
+.teacher-overview .workspace-skills small{font-size:14px;font-weight:700;margin:0;color:var(--ink)}
+@media(max-width:960px){
+  .teacher-home-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:700px){
+  .workspace-teacher .sidebar{position:relative;top:0;height:auto;margin:10px 10px 0;padding:12px;border-radius:15px}
+  .workspace-teacher .sidebar .brand{width:116px;margin:0}
+  .workspace-teacher .sidebar .nav{gap:2px}
+  .workspace-teacher .sidebar .nav a{gap:4px;padding:7px 6px}
+  .workspace-teacher .workspace-dashboard{padding-top:17px}
+  .teacher-page-heading{margin-bottom:14px}
+}
+.teacher-drawer,.teacher-drawer .headline{background:#faf5ee}
+.teacher-drawer .headline h2{font-family:Georgia,serif;color:#17202c}
+@media(max-width:700px){
+  .workspace-teacher .sidebar .nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .workspace-teacher .sidebar .nav a{width:100%;padding-inline:10px}
+}

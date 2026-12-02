@@ -448,26 +448,25 @@ function home() {
   const review = '<section class="workspace-panel workspace-activity"><div class="workspace-panel-heading"><h2>Review queue</h2>' +
     (pending.length ? link('/results', 'View all', 'light', 'arrow') : '') + '</div>' +
     (pending.length ? pending.slice(0, 3).map(resultRow).join('') :
-      '<div class="workspace-empty">' + tile('clock', 'red-soft') +
+      '<div class="workspace-empty">' + tile('check', 'red-soft') +
       '<div><strong>You’re all caught up</strong><p>No submissions to review.</p></div></div>') + '</section>';
-  return '<section class="workspace-hero"><h1>Teacher dashboard</h1>' +
-    '<p>Assign, monitor, and review IELTS work for your students.</p>' +
-    link('/admin', 'Manage assignments', 'accent', 'arrow') +
-    '</section><section class="stats workspace-stats" aria-label="Overview">' +
+  return teacherHero('Teacher workspace', '', link('/admin', 'Manage assignments', 'accent', 'arrow')) +
+    '<div class="teacher-home-grid"><div class="workspace-column">' + review + recent + '</div>' +
+    '<aside class="workspace-panel teacher-overview"><div class="workspace-panel-heading"><h2>Class overview</h2></div>' +
+    '<div class="stats workspace-stats">' + stat('Students', dashboard.students.length, 'students', 'blue-rich') +
     stat('Assignments', dashboard.assignments.length, 'tasks', 'blue-soft') +
-    stat('Students', dashboard.students.length, 'students', 'blue-rich') +
-    stat('Pending review', pending.length, 'clock', 'red-soft') + '</section>' +
-    '<div class="workspace-grid"><div class="workspace-column">' + review + recent + '</div>' +
-    '<section class="workspace-panel"><div class="workspace-panel-heading"><h2>IELTS skills</h2></div><div class="workspace-skills">' + kinds.map(kind => {
+    stat('Pending review', pending.length, 'clock', 'red-soft') + '</div>' +
+    '<img class="teacher-overview-photo" src="/teacher-overview.webp" alt="" width="1280" height="640">' +
+    '<div class="workspace-panel-heading"><h2>IELTS skills</h2></div><div class="workspace-skills">' + kinds.map(kind => {
       const count = dashboard.assignments.filter(a => a.kind === kind).length;
       return '<a href="' + skillPath(kind) + '" data-route>' + tile(kind.toLowerCase()) + '<span><strong>' +
-        kind + '</strong><small>' + count + (count === 1 ? ' assignment' : ' assignments') + '</small></span>' + icon('arrow', 16) + '</a>';
-    }).join('') + '</div></section></div>';
+        kind + '</strong></span><small aria-label="' + count + ' assignments">' + count + '</small>' + icon('next', 16) + '</a>';
+    }).join('') + '</div></aside></div>';
 }
 
-function teacherHero(page, title, description, control = '') {
-  return '<section class="workspace-hero teacher-hero teacher-hero-' + page + '"><h1>' + title +
-    '</h1><p>' + description + '</p>' + control + '</section>';
+function teacherHero(title, description, control = '') {
+  return '<header class="teacher-page-heading"><div><h1>' + title + '</h1>' +
+    (description ? '<p>' + description + '</p>' : '') + '</div>' + control + '</header>';
 }
 
 function teacherTable(caption, headers, rows) {
@@ -486,7 +485,7 @@ function teacherTasks(rows, filters, selected) {
     '><th scope="row" role="rowheader"><span class="workspace-assignment-name">' + tile(a.kind.toLowerCase()) + esc(a.title) +
     '</span></th>' + teacherCell('Skill', esc(a.kind)) + teacherCell('Due date', esc(a.due || 'None')) + '<td role="cell">' +
     link('/assignments/' + a.id, 'Open', 'light') + '</td></tr>').join('');
-  return teacherHero('assignments', 'Assignments', 'Browse and manage IELTS assignments for your students.',
+  return teacherHero('Assignments', 'Browse and manage IELTS assignments for your students.',
     link('/admin', 'Manage assignments', 'accent', 'arrow')) +
     '<section class="stats teacher-assignment-stats" aria-label="Assignment overview">' +
     stat('Assignments', dashboard.assignments.length, 'tasks', 'blue-soft') +
@@ -520,7 +519,7 @@ function students({ student: selected }) {
       teacherCell('Submissions', submissions.length + ' / ' + dashboard.assignments.length) + '<td role="cell">' +
       link('/students/' + student.id, 'Progress', 'light', 'next') + '</td></tr>';
   }).join('');
-  return teacherHero('students', 'Students', 'View your students and their assignment progress.',
+  return teacherHero('Students', 'View your students and their assignment progress.',
     action('add-student', 'Invite a student', 'accent', 'plus')) +
     (rows ? '<div class="teacher-roster-filters" role="group" aria-label="Filter students"><button type="button" aria-pressed="true">Students</button>' +
       '<button type="button" aria-pressed="false" data-pending>Pending review</button></div>' : '') +
@@ -556,7 +555,7 @@ function results({ result: selected }) {
     kinds.map(kind => '<option>' + kind + '</option>').join('') +
     '</select></label><label>Result<select name="status"><option value="">All results</option><option value="pending">Pending review</option>' +
     '<option value="scored">Scored</option></select></label><label>Search<input type="search" name="query" placeholder="Student or assignment"></label></div>';
-  return teacherHero('results', 'Results', 'Submissions, band scores, and feedback.') +
+  return teacherHero('Results', 'Submissions, band scores, and feedback.') +
     '<section class="workspace-panel teacher-list">' + (rows ? filters +
       teacherTable('Results', ['Assignment', 'Student', 'Submitted', 'Result'], rows) +
       '<p class="teacher-filter-empty" role="status" hidden>No results match these filters.</p>' : empty('No submissions yet.')) + '</section>';
