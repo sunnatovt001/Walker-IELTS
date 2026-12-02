@@ -978,3 +978,60 @@ dialog.cd-exam{
   .workspace-teacher .sidebar .nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
   .workspace-teacher .sidebar .nav a{width:100%;padding-inline:10px}
 }
+
+.teacher-dashboard-exact{
+  --ink:#101a29;--muted:#59534d;--line:#cbbeb1;--teacher-paper:#f9f4ef;--teacher-tint:#efe8df;
+  background-color:#f7f0e8;
+  background-image:linear-gradient(90deg,transparent 18px,#b34e5460 18px 19px,transparent 19px calc(100% - 24px),#b34e5460 calc(100% - 24px) calc(100% - 23px),transparent calc(100% - 23px)),repeating-linear-gradient(0deg,transparent 0 24px,#624c360b 24px 25px);
+  font-family:Georgia,serif;
+}
+.teacher-dashboard-exact .workspace-panel-heading h2{display:flex;align-items:center;gap:14px;flex:1;white-space:nowrap}
+.teacher-dashboard-exact .workspace-panel-heading h2>svg{color:#8b112d}
+.teacher-dashboard-exact .workspace-panel-heading h2::after{content:"";flex:1;border-top:1px solid var(--line);margin-left:3px}
+.teacher-dashboard-exact .workspace-table,.teacher-dashboard-exact .workspace-skills small{font-size:clamp(14px,1.42vw,21px)}
+.teacher-dashboard-exact .workspace-assignment-name .tile-icon{background:none;color:#83122b}
+.teacher-dashboard-exact .workspace-panel .btn.light{font-size:inherit}
+.teacher-dashboard-exact .workspace-activity .workspace-empty{min-height:clamp(210px,20.5vw,310px)}
+.teacher-dashboard-exact .workspace-empty .tile-icon{width:100px;height:84px;transform:rotate(-19deg);border-width:2px}
+.teacher-dashboard-exact .workspace-empty .tile-icon svg{width:62px;height:62px;transform:rotate(19deg)}
+.teacher-dashboard-exact .workspace-empty strong{font-size:clamp(26px,3vw,43px)}
+.teacher-dashboard-exact .workspace-empty p{font-size:clamp(16px,1.8vw,26px)}
+.teacher-dashboard-exact .teacher-overview .stat{min-height:50px}
+.teacher-dashboard-exact .teacher-overview .stat small{font-size:clamp(15px,1.5vw,23px);color:var(--ink)}
+.teacher-dashboard-exact .teacher-overview .stat strong{font-size:clamp(21px,2vw,29px)}
+.teacher-dashboard-exact .teacher-overview .stat svg,.teacher-dashboard-exact .workspace-skills .tile-icon svg{width:25px;height:25px}
+.teacher-dashboard-exact .teacher-overview .workspace-skills a{min-height:51px;font-size:clamp(16px,1.6vw,23px)}
+.teacher-dashboard-exact .teacher-overview-photo{margin:20px 0}
+.teacher-home-brand{display:grid;justify-items:center;gap:8px;text-align:center;color:#fff;text-decoration:none;font:700 27px/1 Georgia,serif}
+.teacher-crest{width:69px;height:72px;overflow:hidden;display:block}
+.teacher-dashboard-exact .teacher-crest .brand{width:169px;max-width:none;margin:0}
+.teacher-dashboard-exact .sidebar-bottom .logout{margin:12px 0 0;padding:9px 7px;font:inherit;color:#fff}
+@media(min-width:961px){
+  .teacher-dashboard-exact{grid-template-columns:clamp(210px,16.45vw,245px) minmax(0,1fr)}
+  .teacher-dashboard-exact .sidebar{margin:44px 0 56px 28px;top:44px;height:calc(100dvh - 100px);padding:32px 11px 22px}
+  .teacher-dashboard-exact .nav{border-top:1px solid #8c98a4;margin:31px 0 0;padding-top:35px}
+  .teacher-dashboard-exact .nav a{font:400 clamp(16px,1.6vw,23px)/1.15 Georgia,serif;padding:14px 15px;min-height:56px}
+  .teacher-dashboard-exact .nav svg{width:25px;height:25px}
+  .teacher-dashboard-exact .profile{padding:24px 3px 0}
+  .teacher-dashboard-exact .profile strong{font:400 clamp(16px,1.5vw,22px)/1.12 Georgia,serif}
+  .teacher-dashboard-exact .profile .avatar{background:#f5eee4;color:#80142e;width:45px;height:45px;font-size:18px}
+  .teacher-dashboard-exact .workspace-dashboard{padding:clamp(46px,4.7vw,70px) clamp(20px,2.55vw,38px) 50px 16px}
+  .teacher-dashboard-exact .teacher-page-heading{padding-inline:18px 12px;margin-bottom:30px}
+  .teacher-dashboard-exact .teacher-page-heading .btn{min-height:61px;padding-inline:30px;min-width:min(30vw,390px);font:400 clamp(19px,2vw,30px)/1.15 Georgia,serif}
+  .teacher-dashboard-exact .teacher-page-heading .btn svg{order:1;width:28px;height:28px}
+  .teacher-dashboard-exact .teacher-home-grid,.teacher-dashboard-exact .workspace-column{gap:20px}
+  .teacher-dashboard-exact .workspace-panel{padding:22px 17px}
+  .teacher-dashboard-exact .workspace-panel-heading{margin:0 7px 22px}
+  .teacher-dashboard-exact .workspace-panel h2{font-size:clamp(22px,2.3vw,34px)}
+  .teacher-dashboard-exact .workspace-table :is(th,td){padding-block:12px}
+  .teacher-dashboard-exact .workspace-table .btn{padding:6px 14px;min-width:96px}
+}
+@media(max-width:700px){
+  .teacher-home-brand{justify-content:start;grid-template-columns:auto auto;align-items:center;gap:3px;text-align:left;font-size:18px}
+  .teacher-dashboard-exact .teacher-crest{width:42px;height:45px}
+  .teacher-dashboard-exact .teacher-crest .brand{width:104px}
+  .teacher-dashboard-exact .sidebar{position:relative}
+  .teacher-dashboard-exact .sidebar-bottom .logout{position:absolute;top:13px;right:10px;margin:0;font-size:13px}
+  .teacher-dashboard-exact .workspace-panel-heading h2{gap:8px;white-space:normal}
+  .teacher-dashboard-exact .workspace-panel-heading h2>svg{width:23px;height:23px}
+}

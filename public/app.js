@@ -431,12 +431,15 @@ function studentDashboard() {
     (recent.length ? recent.map(resultRow).join('') : empty('No submissions yet.')) + '</section></div>';
 }
 
+function teacherDashboardHeading(glyph, title) {
+  return '<h2>' + icon(glyph, 32) + title + '</h2>';
+}
+
 function home() {
   if (!teacher()) return studentDashboard();
   const pending = dashboard.submissions.filter(s => s.raw === null && s.band === null);
-  const assignments = dashboard.assignments.slice(0, 4);
-  const recent = '<section class="workspace-panel"><div class="workspace-panel-heading"><h2>Recent assignments</h2>' +
-    link('/assignments', 'View all', 'light', 'arrow') + '</div>' +
+  const assignments = dashboard.assignments.slice(0, 3);
+  const recent = '<section class="workspace-panel"><div class="workspace-panel-heading">' + teacherDashboardHeading('reading', 'Recent assignments') + '</div>' +
     (assignments.length ? '<table class="workspace-table"><thead><tr><th scope="col">Assignment</th><th scope="col">Skill</th>' +
       '<th scope="col">Due date</th><th scope="col"><span class="workspace-visually-hidden">Action</span></th></tr></thead><tbody>' +
       assignments.map(a => '<tr><th scope="row"><span class="workspace-assignment-name">' + tile(a.kind.toLowerCase()) +
@@ -445,19 +448,19 @@ function home() {
         (a.due && Number.isFinite(Date.parse(a.due)) ? assignmentDate.format(new Date(a.due)) : '—') + '</td><td>' +
         link('/assignments/' + a.id, 'Open', 'light') + '</td></tr>').join('') + '</tbody></table>' :
       empty('No assignments yet.')) + '</section>';
-  const review = '<section class="workspace-panel workspace-activity"><div class="workspace-panel-heading"><h2>Review queue</h2>' +
+  const review = '<section class="workspace-panel workspace-activity"><div class="workspace-panel-heading">' + teacherDashboardHeading('tasks', 'Review queue') +
     (pending.length ? link('/results', 'View all', 'light', 'arrow') : '') + '</div>' +
     (pending.length ? pending.slice(0, 3).map(resultRow).join('') :
       '<div class="workspace-empty">' + tile('check', 'red-soft') +
       '<div><strong>You’re all caught up</strong><p>No submissions to review.</p></div></div>') + '</section>';
   return teacherHero('Teacher workspace', '', link('/admin', 'Manage assignments', 'accent', 'arrow')) +
     '<div class="teacher-home-grid"><div class="workspace-column">' + review + recent + '</div>' +
-    '<aside class="workspace-panel teacher-overview"><div class="workspace-panel-heading"><h2>Class overview</h2></div>' +
+    '<aside class="workspace-panel teacher-overview"><div class="workspace-panel-heading">' + teacherDashboardHeading('students', 'Class overview') + '</div>' +
     '<div class="stats workspace-stats">' + stat('Students', dashboard.students.length, 'students', 'blue-rich') +
     stat('Assignments', dashboard.assignments.length, 'tasks', 'blue-soft') +
     stat('Pending review', pending.length, 'clock', 'red-soft') + '</div>' +
     '<img class="teacher-overview-photo" src="/teacher-overview.webp" alt="" width="1280" height="640">' +
-    '<div class="workspace-panel-heading"><h2>IELTS skills</h2></div><div class="workspace-skills">' + kinds.map(kind => {
+    '<div class="workspace-panel-heading">' + teacherDashboardHeading('reading', 'IELTS skills') + '</div><div class="workspace-skills">' + kinds.map(kind => {
       const count = dashboard.assignments.filter(a => a.kind === kind).length;
       return '<a href="' + skillPath(kind) + '" data-route>' + tile(kind.toLowerCase()) + '<span><strong>' +
         kind + '</strong></span><small aria-label="' + count + ' assignments">' + count + '</small>' + icon('next', 16) + '</a>';
@@ -906,7 +909,13 @@ function render(route) {
   const signOut = '<button class="logout" aria-label="Sign out" title="Sign out" data-action="logout">' + icon('logout') + '</button>';
   const roleBadge = '<span class="workspace-role">' + icon('students', 16) + role + '</span>';
   const dashboardBrand = '<a href="' + pathsByPage.home + '" data-route aria-label="Walker IELTS dashboard">' + brand + '</a>';
-  const teacherSidebar = '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
+  const teacherHome = teacher() && page === 'home';
+  const teacherHomeBrand = '<a class="teacher-home-brand" href="/dashboard" data-route aria-label="Walker IELTS dashboard">' +
+    '<span class="teacher-crest" aria-hidden="true">' + brand + '</span><span aria-hidden="true">WALKER<br>IELTS</span></a>';
+  const teacherSidebar = teacherHome ? '<aside class="sidebar">' + teacherHomeBrand + nav +
+    '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) + '</div>' +
+    '<strong>' + esc(user.name) + '</strong></div><button type="button" class="logout" data-action="logout">' +
+    icon('logout', 24) + 'Sign out</button></div></aside>' : '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
     '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) +
     '</div><div><strong>' + esc(user.name) + '</strong><small>Teacher</small></div>' + signOut + '</div></div></aside>';
   const studentSidebar = '<header class="student-mobile-bar">' + dashboardBrand +
@@ -919,7 +928,7 @@ function render(route) {
     esc(user.name) + '</strong>' + signOut + '</div></aside>';
   const breadcrumb = '<header class="top"><div class="crumb">Workspace ' + icon('next', 13) + '<strong>' + title +
     '</strong></div></header>';
-  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (teacher() ? '' : ' student-shell') + '">' +
+  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (teacherHome ? ' teacher-dashboard-exact' : teacher() ? '' : ' student-shell') + '">' +
     (teacher() ? teacherSidebar : studentSidebar) + '<div class="workspace-body">' +
     (page === 'home' || (teacher() && !unavailable) ? '' : breadcrumb) + '<main class="content' + (page === 'home' || (teacher() && !unavailable) ? ' workspace-dashboard' : '') +
     '">' + view(route) + errorLine + '</main></div></div>';
