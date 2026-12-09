@@ -55,7 +55,7 @@ Vercel → **Settings → Environment Variables** bo‘limida **Production** uch
 
 `/admin` alohida login ishlatadi. **Change password** orqali parol almashtirilsa, yangi parol bazada xesh ko‘rinishida saqlanadi va boshqa admin sessiyalari tugaydi. Vercel’dagi qiymat faqat boshlang‘ich sozlash uchun ishlatiladi. Admin paroli ustoz yoki o‘quvchining kabinet parolidan alohida.
 
-Testlarni faqat admin qo‘shishi, tahrirlashi va o‘chirishi mumkin. Ustoz avvalgidek o‘quvchilarni taklif qiladi va natijalarni baholaydi. Javoblar topshirilgach test turi va javob kaliti saqlanadi, sarlavha, muddat va kontentni tahrirlash mumkin. O‘chirish test va uning topshirilgan javoblarini bazadan olib tashlaydi.
+Testlarni faqat admin qo‘shishi, tahrirlashi va o‘chirishi mumkin. Ustoz avvalgidek o‘quvchilarni taklif qiladi va natijalarni baholaydi. O‘quvchi CD Reading testini boshlashi bilan uning baholash sozlamalari va javob kaliti qulflanadi. Boshqa topshiriqlarda bu cheklov birinchi javob topshirilgach kuchga kiradi. Admin sarlavha va muddatni keyin ham tahrirlashi mumkin. O‘chirish test va uning topshirilgan javoblarini bazadan olib tashlaydi.
 
 ## CD Reading testlarini import qilish
 

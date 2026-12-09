@@ -496,13 +496,20 @@ async function saveAssignment(form, owner, existing) {
     return Number(result.lastInsertRowid);
   }
   const oldSections = readCdPrompt(existing.prompt);
-  const sectionGrading = sections => sections && questionGroups(sections).map(group => [group.numbers, group.unordered]);
+  const sectionGrading = sections => sections && questionGroups(sections).map(group => [group.numbers, group.unordered, group.choices]);
   const gradingChanged = existing.kind !== form.kind || existing.keys !== encodedKeys || existing.level !== level ||
     JSON.stringify(sectionGrading(oldSections)) !== JSON.stringify(sectionGrading(readCdPrompt(prompt)));
   const result = await run(`UPDATE assignments SET kind=?,title=?,prompt=?,due=?,level=?,keys=?,pdf=?,audio=?,audio_type=?
-    WHERE id=? AND teacher=? AND (?=0 OR NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=assignments.id))`,
-    ...values, existing.id, owner.id, Number(gradingChanged));
-  if (!result.rowsAffected) fail(409, 'The assignment was removed, or its skill, reading type or answer key is locked by submissions.');
+    WHERE id=? AND teacher=? AND kind=? AND level=? AND keys=? AND prompt=? AND
+      (?=0 OR (NOT EXISTS (SELECT 1 FROM submissions WHERE assignment=assignments.id)
+               AND NOT EXISTS (SELECT 1 FROM reading_attempts WHERE assignment=assignments.id)))`,
+    ...values, existing.id, owner.id, existing.kind, existing.level, existing.keys, existing.prompt, Number(gradingChanged));
+  if (!result.rowsAffected) {
+    if (gradingChanged && await get('SELECT 1 FROM reading_attempts WHERE assignment=? LIMIT 1', existing.id)) {
+      fail(409, 'Students have started this reading test. Its scoring settings and answer key are locked.');
+    }
+    fail(409, 'The assignment changed, was removed, or its scoring settings are locked by submissions. Refresh and try again.');
+  }
   return existing.id;
 }
 
@@ -806,10 +813,14 @@ async function handleAdmin(req, res, path) {
   if (path === '/api/admin/assignments') {
     if (req.method === 'GET') {
       const assignments = await all('SELECT ' + assignmentColumns +
-        ', (SELECT COUNT(*) FROM submissions WHERE assignment=assignments.id) AS submissionCount FROM assignments WHERE teacher=? ORDER BY id DESC', owner.id);
+        ', (SELECT COUNT(*) FROM submissions WHERE assignment=assignments.id) AS submissionCount' +
+        ', EXISTS (SELECT 1 FROM reading_attempts WHERE assignment=assignments.id) AS hasAttempt' +
+        ' FROM assignments WHERE teacher=? ORDER BY id DESC', owner.id);
       return send(res, assignments.map(assignment => {
         const cd = assignment.kind === 'Reading' ? readCdPrompt(assignment.prompt) : null;
-        return { ...assignment, prompt: cd ? '' : assignment.prompt, cd, keys: JSON.parse(assignment.keys) };
+        const { hasAttempt, ...row } = assignment;
+        return { ...row, gradingLocked: Boolean(hasAttempt || row.submissionCount), prompt: cd ? '' : row.prompt,
+          cd, keys: JSON.parse(row.keys) };
       }));
     }
     if (req.method === 'POST') return send(res, { id: await saveAssignment(await body(req), owner) }, 201);

@@ -47,8 +47,10 @@ function pageLines(items, pageHeight, bookBody = false) {
 }
 
 function normalizeKey(value) {
-  const optional = /^\(([^)]+)\)\s+(.+)$/.exec(value);
-  return optional ? optional[2] + ' | ' + optional[1] + ' ' + optional[2] : value.replace(/\s+\/\s+/g, ' | ');
+  return value.split(/\s*(?:\||\s\/\s)\s*/).flatMap(option => {
+    const optional = /^\(([^)]+)\)\s+(.+)$/.exec(option);
+    return optional ? [optional[2], optional[1] + ' ' + optional[2]] : [option];
+  }).join(' | ');
 }
 
 function choicesFor(text) {
@@ -190,7 +192,7 @@ function parseBook(pages) {
       const end = next ? [next[0], Math.max(0, next[1] - 1)] : [endPage, rows[endPage].length];
       const passage = slice(begin, question);
       const questions = slice(question, end);
-      const missingTitle = (number === 6 && i === 2) || (number === 7 && i === 0);
+      const missingTitle = (number === 6 && i === 1) || (number === 7 && i === 0);
       const title = missingTitle ? 'Passage ' + (i + 1) : passage.shift()?.trim() || 'Passage ' + (i + 1);
       const section = makeSection(title, passage, correctBookQuestions(questions, number, i + 1, key), first, last);
       if (number === 11 && i === 1) {
@@ -217,6 +219,7 @@ function parseGeneric(pages) {
   let keySkill;
   let pendingTest;
   const keys = new Map();
+  const conflicts = new Map();
   for (const page of pages.slice(1)) {
     for (const [index, row] of page.lines.entries()) {
       const line = row.text;
@@ -271,7 +274,16 @@ function parseGeneric(pages) {
           !numberedKey.test(next.text) ? next.text : '');
         if (!value) continue;
         if (!keys.has(keyNumber)) keys.set(keyNumber, new Map());
-        keys.get(keyNumber).set(Number(match[1]), normalizeKey(value.trim()));
+        const question = Number(match[1]);
+        const answersForTest = keys.get(keyNumber);
+        const extracted = normalizeKey(value.trim());
+        const previous = answersForTest.get(question);
+        if (previous === undefined) answersForTest.set(question, extracted);
+        else if (previous.toLowerCase() !== extracted.toLowerCase()) {
+          if (!conflicts.has(keyNumber)) conflicts.set(keyNumber, new Set());
+          conflicts.get(keyNumber).add(question);
+          answersForTest.set(question, '');
+        }
       } else current?.parts.at(-1)?.push(line);
     }
   }
@@ -296,7 +308,9 @@ function parseGeneric(pages) {
       return makeSection(passage.shift() || 'Passage ' + (i + 1), passage, questionLines, firsts[i], last);
     });
     if (sections.some(section => !section)) continue;
-    tests.push(makeTest('Reading Test ' + String(number).padStart(2, '0'), sections, keys.get(number) || new Map()));
+    const ambiguous = [...(conflicts.get(number) || [])].sort((a, b) => a - b);
+    const notes = ambiguous.length ? ['Conflicting answer keys were found for questions ' + ambiguous.join(', ') + '. Check the PDF.'] : [];
+    tests.push(makeTest('Reading Test ' + String(number).padStart(2, '0'), sections, keys.get(number) || new Map(), notes));
   }
   return tests;
 }

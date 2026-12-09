@@ -1097,12 +1097,12 @@ async function showAdminAssignments(message = '') {
 
 function editAssignment(existing) {
   if (existing?.cd) return editCdReading(existing);
-  const locked = Boolean(existing?.submissionCount);
+  const locked = Boolean(existing?.gradingLocked || existing?.submissionCount);
   openModal(existing ? 'Edit assignment' : 'New assignment', '<form><label>Skill<select name="kind"' + (locked ? ' disabled' : '') + '>' +
     kinds.map(kind => '<option' + (kind === existing?.kind ? ' selected' : '') + '>' + kind + '</option>').join('') +
     '</select></label><label>Title<input name="title" required maxlength="180" value="' + esc(existing?.title) +
     '"></label><label>Due date<input type="date" name="due" value="' + esc(existing?.due) + '"></label><div id="kind-fields"></div>' +
-    (locked ? '<p class="help">The skill, reading type, and answer key are locked because students have submitted this assignment.</p>' : '') +
+    (locked ? '<p class="help">The skill, reading type, and answer key are locked because a student has started or submitted this assignment.</p>' : '') +
     submitButton(existing ? 'Save changes' : 'Publish assignment') + '</form>');
   const selector = modal.querySelector('[name=kind]');
   const fields = modal.querySelector('#kind-fields');
@@ -1241,12 +1241,12 @@ function importCdReading() {
 
 function readingDiagram(group) {
   return group.diagram === 'fragrance-sampling'
-    ? '<img class="cd-source-diagram" src="/fragrance-sampling.jpg" alt="Fragrance sampling apparatus with labels 24, 25 and 26">'
+    ? '<img class="cd-source-diagram" src="/fragrance-sampling.jpg" alt="Probe syringe above sample flowers inside a flask. Label 24 points to a space inside the flask. Air is pumped through 25 to collect fragrance. Label 26 points to a part made of silicone rubber.">'
     : '';
 }
 
 function editCdReading(test, backToTests, onPublish) {
-  const locked = Boolean(test.submissionCount);
+  const locked = Boolean(test.gradingLocked || test.submissionCount);
   const notes = Array.isArray(test.review) ? test.review : [];
   let answerIndex = 0;
   const details = test.cd.map((section, sectionIndex) => '<details class="cd-editor"><summary>Passage ' +
@@ -1255,7 +1255,7 @@ function editCdReading(test, backToTests, onPublish) {
     esc(section.passage) + '</textarea></label>' + section.groups.map((group, groupIndex) => {
       const name = sectionIndex + '-' + groupIndex;
       return '<label>Questions ' + group.numbers.map(esc).join(', ') + '<textarea name="group-' + name + '" required maxlength="18000">' +
-        esc(group.text) + '</textarea></label>' + readingDiagram(group) + '<label>Choices (separate with |)<input name="choices-' + name + '" value="' +
+        esc(group.text) + '</textarea></label>' + readingDiagram(group) + '<label>Choices (separate with |)<input name="choices-' + name + '"' + (locked ? ' readonly' : '') + ' value="' +
         esc(Array.isArray(group.choices) ? group.choices.join(' | ') : '') + '"></label><div class="answer-grid">' + group.numbers.map(number => {
           const index = answerIndex++;
           return '<label>Answer ' + esc(number) + '<input name="key-' + index + '" required' + (locked ? ' readonly' : '') +
@@ -1264,6 +1264,7 @@ function editCdReading(test, backToTests, onPublish) {
     }).join('') + '</details>').join('');
   openModal(test.id ? 'Edit CD Reading' : 'Review CD Reading', '<form><label>Title<input name="title" required maxlength="180" value="' +
     esc(test.title) + '"></label><label>Due date<input name="due" type="date" value="' + esc(test.due) + '"></label>' +
+    (locked ? '<p class="help">The answer key and choices are locked because a student has started or submitted this test.</p>' : '') +
     (notes.length ? '<div class="notice"><strong>Check the source before publishing</strong><ul>' + notes.map(note => '<li>' + esc(note) + '</li>').join('') + '</ul></div>' : '') +
     details + (!test.id ? '<label class="cd-confirm"><input type="checkbox" required> I have reviewed the passages, questions, and answer key.</label>' : '') +
     submitButton(test.id ? 'Save changes' : 'Publish assignment') + '</form>' +
@@ -1296,7 +1297,7 @@ function editCdReading(test, backToTests, onPublish) {
     if (back) back.disabled = true;
     try {
       await api(test.id ? 'admin/assignments/' + test.id + '/edit' : 'admin/assignments',
-        { kind: 'Reading', title: values.get('title'), due: values.get('due'), keys, cd });
+        { kind: 'Reading', level: test.level, title: values.get('title'), due: values.get('due'), keys, cd });
       if (onPublish) await onPublish();
       else {
         modal.close();

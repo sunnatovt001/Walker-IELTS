@@ -893,7 +893,7 @@ dialog.cd-exam{
 .student-preferences select{min-height:44px;font-size:16px}
 .student-preferences .btn{justify-self:start}
 .student-preferences .help{line-height:1.5}
-.student-preferences :is([role=status],.error):empty{display:none}
+.student-preferences .error:empty{display:none}
 @media(max-width:480px){
   .student-feature-intro{padding:18px 16px;border-radius:14px}
 }
