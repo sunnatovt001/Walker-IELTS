@@ -1040,3 +1040,26 @@ dialog.cd-exam{
   .teacher-dashboard-exact .workspace-dashboard{padding-top:24px}
   .teacher-dashboard-exact .teacher-overview-photo{height:clamp(105px,21vh,145px);margin-block:10px}
 }
+
+.teacher-assignment-stats {
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--line);
+}
+.teacher-assignment-stats .stat {
+  min-width: 0;
+  padding: clamp(10px, 1.4vw, 20px);
+  border: 0;
+  border-radius: 0;
+  background: var(--teacher-paper);
+}
+.teacher-assignment-stats .tile-icon {
+  color: var(--accent);
+  background: #f3e6e5;
+}
+.assignment-register .workspace-panel-heading h2 { margin-bottom: 0; }
+.assignment-register .filters a.active { background: var(--accent); color: white; }
+.assignment-register .workspace-assignment-name { overflow-wrap: anywhere; }
+.assignment-register .workspace-table tbody tr:hover { background: #f3ebe2; }

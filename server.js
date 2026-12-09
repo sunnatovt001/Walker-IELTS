@@ -7,7 +7,8 @@ import { createClient } from '@libsql/client';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 
 const vercel = process.env.VERCEL === '1';
@@ -55,6 +56,7 @@ const schema = `
   CREATE TABLE IF NOT EXISTS admin_attempts (
     key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS admin_attempts_expiry ON admin_attempts(expires);
   CREATE TABLE IF NOT EXISTS oauth_states (
     key TEXT PRIMARY KEY, provider TEXT NOT NULL, verifier TEXT NOT NULL, next TEXT NOT NULL, expires INTEGER NOT NULL
   );
@@ -100,8 +102,10 @@ const run = (sql, ...args) => db.execute({ sql, args });
 const all = async (sql, ...args) => (await run(sql, ...args)).rows;
 const get = async (sql, ...args) => (await all(sql, ...args))[0];
 
-function passwordHash(password, salt = randomBytes(16).toString('hex')) {
-  return salt + ':' + scryptSync(password, salt, 64).toString('hex');
+const derivePassword = promisify(scrypt);
+
+async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
+  return salt + ':' + (await derivePassword(password, salt, 64)).toString('hex');
 }
 
 const emailAddress = value => String(value ?? '').trim().toLowerCase();
@@ -127,15 +131,15 @@ async function initializeDatabase() {
       fail(503, 'Set WALKER_TEACHER_EMAIL and a WALKER_TEACHER_PASSWORD of 12–200 characters.');
     }
     const email = demo ? 'teacher@walker.test' : teacherEmail;
-    await run("INSERT OR IGNORE INTO users(name,email,password,role) VALUES (?,?,?,'teacher')", 'Walker Teacher', email, passwordHash(password));
+    await run("INSERT OR IGNORE INTO users(name,email,password,role) VALUES (?,?,?,'teacher')", 'Walker Teacher', email, await passwordHash(password));
     if (demo) {
       const { id: teacher } = await get('SELECT id FROM users WHERE email=?', email);
       const addUser = "INSERT INTO users(name,email,password,teacher,role) VALUES (?,?,?,?,'student')";
       const addAssignment = 'INSERT INTO assignments(teacher,kind,title,prompt,level,keys) VALUES (?,?,?,?,?,?)';
       await db.batch([
-        { sql: addUser, args: ['Madina Karimova', 'student@walker.test', passwordHash(password), teacher] },
-        { sql: addUser, args: ['Aziz Rahimov', 'aziz@walker.test', passwordHash(password), teacher] },
-        { sql: addUser, args: ['Sevara Aliyeva', 'sevara@walker.test', passwordHash(password), teacher] },
+        { sql: addUser, args: ['Madina Karimova', 'student@walker.test', await passwordHash(password), teacher] },
+        { sql: addUser, args: ['Aziz Rahimov', 'aziz@walker.test', await passwordHash(password), teacher] },
+        { sql: addUser, args: ['Sevara Aliyeva', 'sevara@walker.test', await passwordHash(password), teacher] },
         { sql: addAssignment, args: [teacher, 'Reading', 'The future of urban transport', 'The city of Oslo has expanded its cycling network. In the first year, the number of cyclists increased by twenty percent.\n\n1. Which city expanded its cycling network?\n2. Did the number of cyclists increase? (Yes/No)', 'Academic', '["Oslo","Yes"]'] },
         { sql: addAssignment, args: [teacher, 'Writing', 'Education and technology', 'Some people believe technology makes learning more effective. To what extent do you agree or disagree? Write at least 250 words.', 'Academic', '[]'] },
         { sql: addAssignment, args: [teacher, 'Speaking', 'A place you enjoy visiting', 'Describe a place you enjoy visiting. Say where it is, what you do there, and why you enjoy visiting it.', 'Academic', '[]'] },
@@ -292,7 +296,7 @@ async function handleSignup(req, res) {
     ON CONFLICT(email) DO UPDATE SET name=excluded.name,password=excluded.password,
       proof=excluded.proof,code_hash=excluded.code_hash,expires=excluded.expires,retry_at=excluded.retry_at,attempts=0
     WHERE pending_signups.retry_at<=?
-  `, address, name.trim(), passwordHash(password), proofHash, signupDigest(proof, code),
+  `, address, name.trim(), await passwordHash(password), proofHash, signupDigest(proof, code),
     now + signupAge * 1000, now + signupRetry, now);
   if (!pending.rowsAffected) fail(429, 'Wait one minute before requesting a new code.');
 
@@ -446,9 +450,9 @@ async function handleOAuth(req, res, url, providerName, phase, token) {
 
 const adminAge = 8 * 60 * 60;
 
-function passwordMatches(hash, password) {
+async function passwordMatches(hash, password) {
   if (typeof password !== 'string' || password.length > 200) return false;
-  const computed = passwordHash(password, hash?.split(':')[0] || 'invalid-user');
+  const computed = await passwordHash(password, hash?.split(':')[0] || 'invalid-user');
   return Boolean(hash && timingSafeEqual(Buffer.from(computed), Buffer.from(hash)));
 }
 
@@ -504,7 +508,7 @@ async function saveAssignment(form, owner, existing) {
 function answerReview(submission, assignment) {
   if (!assignment?.questions) return submission;
   const answers = JSON.parse(submission.response);
-  const correct = gradeAnswers(answers, assignment.keys, assignment.cd, normalize);
+  const correct = gradeAnswers(answers, assignment.keys, assignment.cd, normalize, submission.raw);
   const groups = assignment.cd ? questionGroups(assignment.cd) : [{ numbers: answers.map((_, index) => index + 1) }];
   let offset = 0;
   const checks = groups.flatMap(group => {
@@ -685,6 +689,21 @@ async function saveReview(assignment, student, form) {
   return { band };
 }
 
+async function checkLoginRate(req, email = null) {
+  const now = Date.now();
+  const address = vercel ? req.headers['x-vercel-forwarded-for'] : req.socket.remoteAddress;
+  const client = String(address || 'unknown');
+  // Classmates often share a school IP. Count workspace attempts per account and IP.
+  const key = oauthDigest(email === null ? client : JSON.stringify(['workspace', client, email]));
+  await run('DELETE FROM admin_attempts WHERE expires<=?', now);
+  const attempt = await get(`INSERT INTO admin_attempts VALUES (?,1,?)
+    ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,
+    expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count,expires`,
+    key, now + 15 * 60 * 1000, now, now);
+  if (attempt.count > 10) fail(429, 'Too many attempts. Try again in 15 minutes.');
+  return key;
+}
+
 async function handleAdmin(req, res, path) {
   const password = process.env.WALKER_ADMIN_PASSWORD;
   let account = await get('SELECT username,password FROM admin_account WHERE id=1');
@@ -696,21 +715,14 @@ async function handleAdmin(req, res, path) {
   if (path === '/api/admin/session' && req.method === 'GET') return send(res, { signedIn: Boolean(admin), maxUpload: fileLimit });
   if (path === '/api/admin/login' && req.method === 'POST') {
     const form = await body(req);
-    const now = Date.now();
-    const address = vercel ? req.headers['x-vercel-forwarded-for'] : req.socket.remoteAddress;
-    const rateKey = oauthDigest(String(address || 'unknown'));
-    const attempt = await get(`INSERT INTO admin_attempts VALUES (?,1,?)
-      ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,
-      expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count`,
-      rateKey, now + 15 * 60 * 1000, now, now);
-    if (attempt.count > 10) fail(429, 'Too many attempts. Try again in 15 minutes.');
+    const rateKey = await checkLoginRate(req);
     if (!account) {
       await run('INSERT OR IGNORE INTO admin_account VALUES (1,?,?)',
-        process.env.WALKER_ADMIN_USERNAME || 'walkerielts', passwordHash(password));
+        process.env.WALKER_ADMIN_USERNAME || 'walkerielts', await passwordHash(password));
       account = await get('SELECT username,password FROM admin_account WHERE id=1');
     }
-    if (!passwordMatches(account.password, form.password) || form.username !== account.username) fail(401, 'Incorrect username or password.');
-    await run('DELETE FROM admin_attempts WHERE key=? OR expires<=?', rateKey, now);
+    if (!await passwordMatches(account.password, form.password) || form.username !== account.username) fail(401, 'Incorrect username or password.');
+    await run('DELETE FROM admin_attempts WHERE key=?', rateKey);
     if (key) await run('DELETE FROM admin_sessions WHERE key=?', key);
     await adminSession(res, account.password);
     return send(res, {});
@@ -723,9 +735,9 @@ async function handleAdmin(req, res, path) {
   }
   if (path === '/api/admin/password' && req.method === 'POST') {
     const form = await body(req);
-    if (!passwordMatches(account.password, form.current)) fail(400, 'Incorrect current password.');
+    if (!await passwordMatches(account.password, form.current)) fail(400, 'Incorrect current password.');
     if (!validPassword(form.password) || form.password === form.current) fail(400, 'Choose a different password with 12–200 characters.');
-    const hash = passwordHash(form.password);
+    const hash = await passwordHash(form.password);
     if (!(await run('UPDATE admin_account SET password=? WHERE id=1 AND password=?', hash, account.password)).rowsAffected) {
       fail(409, 'The password changed. Sign in again.');
     }
@@ -746,7 +758,7 @@ async function handleAdmin(req, res, path) {
     if (!validPassword(password)) fail(400, 'Choose a password with 12–200 characters.');
     const result = await db.batch([
       { sql: "INSERT OR IGNORE INTO users(name,email,password,teacher,role) VALUES (?,?,?,?,'student')",
-        args: ['Demo Student', email, passwordHash(password), owner.id] },
+        args: ['Demo Student', email, await passwordHash(password), owner.id] },
       { sql: 'INSERT INTO demo_students (teacher,student) SELECT ?,id FROM users WHERE email=? AND changes()=1',
         args: [owner.id, email] }
     ], 'write');
@@ -872,9 +884,13 @@ export async function handler(req, res) {
     }
     if (path === '/api/login' && post) {
       const { email, password, connectProvider } = await body(req);
-      const user = await get('SELECT * FROM users WHERE email=?', emailAddress(email));
+      const address = emailAddress(email);
+      if (!validEmail(address)) fail(401, 'Incorrect email or password.');
       if (typeof password !== 'string' || password.length > 200) fail(400, 'Invalid password format.');
-      if (!passwordMatches(user?.password, password)) fail(401, 'Incorrect email or password.');
+      const rateKey = await checkLoginRate(req, address);
+      const user = await get('SELECT * FROM users WHERE email=?', address);
+      if (!await passwordMatches(user?.password, password)) fail(401, 'Incorrect email or password.');
+      await run('DELETE FROM admin_attempts WHERE key=?', rateKey);
       if (connectProvider) {
         const ticket = oauthCookie(req, 'walker_link');
         if (!ticket) fail(400, 'This connection has expired. Start again with your sign-in provider.');
@@ -901,7 +917,7 @@ export async function handler(req, res) {
                 SELECT name,email,?,teacher,'student' FROM invitations
                 WHERE email=? AND code_hash=? AND expires>?
                   AND teacher IN (SELECT id FROM users WHERE role='teacher')`,
-          args: [passwordHash(password), address, hash, Date.now()] },
+          args: [await passwordHash(password), address, hash, Date.now()] },
         { sql: 'DELETE FROM invitations WHERE email=? AND code_hash=? AND changes() > 0', args: [address, hash] }
       ], 'write');
       if (!results[0].rowsAffected) fail(400, 'The invite code is invalid or has expired.');

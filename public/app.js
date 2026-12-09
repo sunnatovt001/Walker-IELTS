@@ -495,7 +495,8 @@ function teacherTasks(rows, filters, selected) {
     stat('Students', dashboard.students.length, 'students', 'blue-rich') +
     stat('Submitted', dashboard.submissions.length, 'check', 'blue-soft') +
     stat('Pending review', dashboard.submissions.filter(row => row.raw === null && row.band === null).length, 'clock', 'red-soft') +
-    '</section><section class="workspace-panel teacher-list"><h2>Teacher assignments</h2>' + filters +
+    '</section><section class="workspace-panel teacher-list assignment-register"><div class="workspace-panel-heading">' +
+    teacherDashboardHeading('tasks', 'Teacher assignments') + '</div>' + filters +
     (tableRows ? teacherTable('Assignments', ['Assignment', 'Skill', 'Due date'], tableRows) :
       empty('No assignments for this skill.')) + '</section>';
 }
@@ -909,10 +910,10 @@ function render(route) {
   const signOut = '<button class="logout" aria-label="Sign out" title="Sign out" data-action="logout">' + icon('logout') + '</button>';
   const roleBadge = '<span class="workspace-role">' + icon('students', 16) + role + '</span>';
   const dashboardBrand = '<a href="' + pathsByPage.home + '" data-route aria-label="Walker IELTS dashboard">' + brand + '</a>';
-  const teacherHome = teacher() && page === 'home';
+  const paperWorkspace = teacher() && (page === 'home' || page === 'tasks');
   const teacherHomeBrand = '<a class="teacher-home-brand" href="/dashboard" data-route aria-label="Walker IELTS dashboard">' +
     '<span class="teacher-crest" aria-hidden="true">' + brand + '</span><span aria-hidden="true">WALKER<br>IELTS</span></a>';
-  const teacherSidebar = teacherHome ? '<aside class="sidebar">' + teacherHomeBrand + nav +
+  const teacherSidebar = paperWorkspace ? '<aside class="sidebar">' + teacherHomeBrand + nav +
     '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) + '</div>' +
     '<strong>' + esc(user.name) + '</strong></div><button type="button" class="logout" data-action="logout">' +
     icon('logout', 24) + 'Sign out</button></div></aside>' : '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
@@ -928,7 +929,7 @@ function render(route) {
     esc(user.name) + '</strong>' + signOut + '</div></aside>';
   const breadcrumb = '<header class="top"><div class="crumb">Workspace ' + icon('next', 13) + '<strong>' + title +
     '</strong></div></header>';
-  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (teacherHome ? ' teacher-dashboard-exact' : teacher() ? '' : ' student-shell') + '">' +
+  app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (paperWorkspace ? ' teacher-dashboard-exact' : teacher() ? '' : ' student-shell') + '">' +
     (teacher() ? teacherSidebar : studentSidebar) + '<div class="workspace-body">' +
     (page === 'home' || (teacher() && !unavailable) ? '' : breadcrumb) + '<main class="content' + (page === 'home' || (teacher() && !unavailable) ? ' workspace-dashboard' : '') +
     '">' + view(route) + errorLine + '</main></div></div>';
