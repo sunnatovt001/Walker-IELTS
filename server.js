@@ -227,6 +227,7 @@ const publicFiles = {
   '/vendor/LICENSE_PDFJS.txt': ['vendor/LICENSE_PDFJS.txt', 'text/plain; charset=utf-8'],
   '/teacher-desk.webp': ['teacher-desk.webp', 'image/webp'],
   '/teacher-overview.webp': ['teacher-overview.webp', 'image/webp'],
+  '/fragrance-sampling.jpg': ['fragrance-sampling.jpg', 'image/jpeg'],
   '/teacher-assignments.webp': ['teacher-assignments.webp', 'image/webp'],
   '/teacher-students.webp': ['teacher-students.webp', 'image/webp'],
   '/teacher-results.webp': ['teacher-results.webp', 'image/webp'],

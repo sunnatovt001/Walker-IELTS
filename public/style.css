@@ -1063,3 +1063,38 @@ dialog.cd-exam{
 .assignment-register .filters a.active { background: var(--accent); color: white; }
 .assignment-register .workspace-assignment-name { overflow-wrap: anywhere; }
 .assignment-register .workspace-table tbody tr:hover { background: #f3ebe2; }
+
+.account-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+.account-link strong, .account-link small { display: block; overflow-wrap: anywhere; }
+.account-link small { margin-top: 3px; color: #cedbe7; font: 12px/1.4 Arial, sans-serif; }
+.account-link:hover small { text-decoration: underline; }
+.account-identity, .account-summary, .account-links { display: flex; align-items: center; gap: 16px; }
+.workspace-panel.account-identity { justify-content: space-between; padding: clamp(16px, 2vw, 28px); flex-wrap: wrap; }
+.account-summary { min-width: 0; }
+.account-summary h2 { margin: 0; overflow-wrap: anywhere; }
+.account-summary dl { display: flex; gap: 10px 24px; flex-wrap: wrap; margin: 10px 0 0; }
+.account-summary dt { color: var(--muted); font-size: 13px; }
+.account-summary dd { margin: 2px 0 0; font-size: 16px; }
+.account-monogram {
+  display: grid; place-items: center; flex: none;
+  width: 64px; height: 72px; border-radius: 14px;
+  color: #fff; background: #173450; font: 600 25px/1 Georgia, serif;
+}
+.workspace-teacher .account-monogram { background: #81172f; }
+.account-classroom { margin-top: 16px; }
+.account-links { flex-wrap: wrap; gap: 10px; margin-top: 15px; }
+@media (max-width: 700px) {
+  .workspace-teacher .sidebar-bottom .account-link { display: none; }
+  .account-summary { gap: 10px; }
+  .account-monogram { width: 44px; height: 54px; font-size: 18px; }
+}
+.cd-source-diagram { display: block; max-width: 100%; height: auto; margin: 12px auto; }

@@ -19,7 +19,7 @@ const bookLayout = [
   [[105,107,1,13],[109,112,14,26],[114,116,27,40],119],
   [[121,123,1,13],[125,127,14,27],[129,131,28,40],133],
   [[135,137,1,13],[139,141,14,26],[144,146,27,40],149],
-  [[151,153,1,13],[155,157,14,23],[159,161,27,40],163],
+  [[151,153,1,13],[155,157,14,26],[159,161,27,40],163],
   [[165,167,1,13],[169,172,14,26],[174,176,27,40],177]
 ];
 
@@ -190,19 +190,20 @@ function parseBook(pages) {
       const end = next ? [next[0], Math.max(0, next[1] - 1)] : [endPage, rows[endPage].length];
       const passage = slice(begin, question);
       const questions = slice(question, end);
-      if (number === 11 && i === 1) {
-        const missing = questions.findIndex(line => /^Questions?\s+24\b/i.test(line));
-        if (missing !== -1) questions.splice(missing);
-      }
       const missingTitle = (number === 6 && i === 2) || (number === 7 && i === 0);
       const title = missingTitle ? 'Passage ' + (i + 1) : passage.shift()?.trim() || 'Passage ' + (i + 1);
-      return makeSection(title, passage, correctBookQuestions(questions, number, i + 1, key), first, last);
+      const section = makeSection(title, passage, correctBookQuestions(questions, number, i + 1, key), first, last);
+      if (number === 11 && i === 1) {
+        const diagramGroup = section?.groups.find(group => group.numbers[0] === 24);
+        if (!diagramGroup) throw new Error('Could not locate the diagram questions in Test 11.');
+        diagramGroup.diagram = 'fragrance-sampling';
+      }
+      return section;
     });
     if (sections.some(section => !section)) throw new Error('Could not read all three passages for Test ' + number + '.');
     const notes = ['Some source instructions use inconsistent numbering. Check that every question matches its answer field.'];
     if (number === 4 || number === 6) notes.push('The source contains prefilled answers or annotations. Remove any visible answers before publishing.');
     if (number === 10) notes.push('Check the printed flowchart in Passage 3 against questions 31–34.');
-    if (number === 11) notes.push('Questions 24–26 are absent from the printed passage. They are excluded.');
     if (number === 12) notes.push('Check the printed correction for question 40 and add its statement if missing.');
     return makeTest('Authentic Reading 2 · Test ' + String(number).padStart(2, '0'), sections, key, notes);
   });

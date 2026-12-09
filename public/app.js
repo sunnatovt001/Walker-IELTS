@@ -861,10 +861,24 @@ function readingTextSize() {
 }
 
 function settings() {
-  return featurePage('Settings', 'Manage your account and Reading display preferences.',
-    '<div class="student-feature-grid"><section class="workspace-panel student-feature-card">' + tile('students', 'blue-soft') +
-    '<h2>Account</h2><p class="student-feature-meta">' + esc(user.name) + '</p><div class="student-feature-actions">' +
-    action('logout', 'Sign out', 'light', 'logout') + '</div></section>' +
+  const isTeacher = teacher();
+  const role = isTeacher ? 'Teacher' : user.teacher == null ? 'Independent student' : 'Class student';
+  const membership = isTeacher ? '' : '<div><dt>Study plan</dt><dd>' +
+    (new Date(dashboard.billing?.proUntil).getTime() > Date.now() ? 'Pro Full Pack' : 'Free') +
+    '</dd></div>';
+  const identity = '<section class="workspace-panel account-identity"><div class="account-summary">' +
+    '<span class="account-monogram" aria-hidden="true">' + initials(user.name) + '</span><div>' +
+    '<h2>' + esc(user.name) + '</h2><dl><div><dt>Account type</dt><dd>' + role +
+    '</dd></div>' + membership + '</dl></div></div>' + action('logout', 'Sign out', 'light', 'logout') + '</section>';
+  if (isTeacher) {
+    return '<div class="account-page">' + teacherHero('Profile &amp; settings', '') + identity +
+      '<section class="workspace-panel account-classroom"><h2>Classroom</h2><div class="account-links">' +
+      link(pathsByPage.students, 'Students (' + dashboard.students.length + ')', 'light', 'students') +
+      link(pathsByPage.tasks, 'Assignments (' + dashboard.assignments.length + ')', 'light', 'tasks') +
+      link(pathsByPage.results, 'Results', 'light', 'results') + '</div></section></div>';
+  }
+  return featurePage('Profile &amp; settings', 'Manage your classroom access and Reading preferences.',
+    identity + '<div class="student-feature-grid">' +
     '<section class="workspace-panel student-feature-card">' + tile('students', 'blue-soft') + '<h2>Classroom</h2>' +
     (user.teacher == null ? '<p>Use an invitation code from your teacher to see class assignments here.</p>' +
       '<div class="student-feature-actions">' + action('join-class', 'Join a class', 'accent', 'plus') + '</div>' :
@@ -898,7 +912,7 @@ function render(route) {
   }
   if (route.assignment && history.state?.detail) route.skill = detailTrigger?.skill;
   const role = teacher() ? 'Teacher' : 'Student';
-  const navigation = teacher() ? ['home', 'tasks', 'students', 'results'] : ['home', 'tasks', 'library', 'mocks', 'results', 'pricing', 'billing', 'settings'];
+  const navigation = teacher() ? ['home', 'tasks', 'students', 'results', 'settings'] : ['home', 'tasks', 'library', 'mocks', 'results', 'pricing', 'billing', 'settings'];
   const unavailable = page === 'not-found' || !navigation.includes(page);
   const title = unavailable ? 'Page not found' : labels[page];
   const view = unavailable ? () => '<div class="headline"><h1>Page not found</h1></div>' + link(pathsByPage.home, 'Back to dashboard')
@@ -910,23 +924,24 @@ function render(route) {
   const signOut = '<button class="logout" aria-label="Sign out" title="Sign out" data-action="logout">' + icon('logout') + '</button>';
   const roleBadge = '<span class="workspace-role">' + icon('students', 16) + role + '</span>';
   const dashboardBrand = '<a href="' + pathsByPage.home + '" data-route aria-label="Walker IELTS dashboard">' + brand + '</a>';
-  const paperWorkspace = teacher() && (page === 'home' || page === 'tasks');
+  const paperWorkspace = teacher() && ['home', 'tasks', 'settings'].includes(page);
   const teacherHomeBrand = '<a class="teacher-home-brand" href="/dashboard" data-route aria-label="Walker IELTS dashboard">' +
     '<span class="teacher-crest" aria-hidden="true">' + brand + '</span><span aria-hidden="true">WALKER<br>IELTS</span></a>';
+  const profileLink = '<a href="/settings" data-route class="account-link" aria-label="Open profile and settings">' +
+    '<span class="avatar" aria-hidden="true">' + initials(user.name) + '</span><span><strong>' +
+    esc(user.name) + '</strong><small>View profile</small></span></a>';
   const teacherSidebar = paperWorkspace ? '<aside class="sidebar">' + teacherHomeBrand + nav +
-    '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) + '</div>' +
-    '<strong>' + esc(user.name) + '</strong></div><button type="button" class="logout" data-action="logout">' +
-    icon('logout', 24) + 'Sign out</button></div></aside>' : '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
-    '<div class="sidebar-bottom"><div class="profile"><div class="avatar">' + initials(user.name) +
-    '</div><div><strong>' + esc(user.name) + '</strong><small>Teacher</small></div>' + signOut + '</div></div></aside>';
+    '<div class="sidebar-bottom"><div class="profile">' + profileLink + '</div>' +
+    '<button type="button" class="logout" data-action="logout">' + icon('logout', 24) + 'Sign out</button></div></aside>' :
+    '<aside class="sidebar">' + dashboardBrand + roleBadge + '<div class="label">WORKSPACE</div>' + nav +
+    '<div class="sidebar-bottom"><div class="profile">' + profileLink + signOut + '</div></div></aside>';
   const studentSidebar = '<header class="student-mobile-bar">' + dashboardBrand +
     '<button type="button" class="btn light student-menu-toggle" aria-controls="student-sidebar" aria-expanded="false" aria-label="Open workspace menu">' +
     '<span aria-hidden="true">☰</span></button></header>' +
     '<button type="button" class="student-scrim" aria-label="Close workspace menu backdrop" tabindex="-1"></button>' +
     '<aside class="student-sidebar" id="student-sidebar" aria-label="Workspace menu"><div class="student-sidebar-head">' + dashboardBrand +
     '<button type="button" class="btn student-menu-close" aria-label="Close workspace menu">' + icon('close', 18) + '</button></div>' + nav +
-    '<div class="student-account"><span class="avatar">' + initials(user.name) + '</span><strong>' +
-    esc(user.name) + '</strong>' + signOut + '</div></aside>';
+    '<div class="student-account">' + profileLink + signOut + '</div></aside>';
   const breadcrumb = '<header class="top"><div class="crumb">Workspace ' + icon('next', 13) + '<strong>' + title +
     '</strong></div></header>';
   app.innerHTML = '<div class="shell workspace workspace-' + role.toLowerCase() + (paperWorkspace ? ' teacher-dashboard-exact' : teacher() ? '' : ' student-shell') + '">' +
@@ -937,7 +952,7 @@ function render(route) {
   if (unavailable) return;
   if (page === 'results' && teacher()) bindTeacherResultFilters();
   if (page === 'library') bindLibraryFilters();
-  if (page === 'settings') bindForm(app, values => {
+  if (page === 'settings' && !teacher()) bindForm(app, values => {
     localStorage.setItem('walker-reading-size-' + user.id, values.get('reading-size'));
     app.querySelector('.student-preferences [role=status]').textContent = 'Preferences saved.';
   });
@@ -1224,6 +1239,12 @@ function importCdReading() {
   modal.addEventListener('close', () => readRequest?.abort(), { once: true });
 }
 
+function readingDiagram(group) {
+  return group.diagram === 'fragrance-sampling'
+    ? '<img class="cd-source-diagram" src="/fragrance-sampling.jpg" alt="Fragrance sampling apparatus with labels 24, 25 and 26">'
+    : '';
+}
+
 function editCdReading(test, backToTests, onPublish) {
   const locked = Boolean(test.submissionCount);
   const notes = Array.isArray(test.review) ? test.review : [];
@@ -1234,7 +1255,7 @@ function editCdReading(test, backToTests, onPublish) {
     esc(section.passage) + '</textarea></label>' + section.groups.map((group, groupIndex) => {
       const name = sectionIndex + '-' + groupIndex;
       return '<label>Questions ' + group.numbers.map(esc).join(', ') + '<textarea name="group-' + name + '" required maxlength="18000">' +
-        esc(group.text) + '</textarea></label><label>Choices (separate with |)<input name="choices-' + name + '" value="' +
+        esc(group.text) + '</textarea></label>' + readingDiagram(group) + '<label>Choices (separate with |)<input name="choices-' + name + '" value="' +
         esc(Array.isArray(group.choices) ? group.choices.join(' | ') : '') + '"></label><div class="answer-grid">' + group.numbers.map(number => {
           const index = answerIndex++;
           return '<label>Answer ' + esc(number) + '<input name="key-' + index + '" required' + (locked ? ' readonly' : '') +
@@ -1502,7 +1523,7 @@ function renderCdGroup(group, offset, checks) {
       answer(number, index) + '</div></div>']);
   return '<div class="cd-question-group">' +
     prompt(group.text.slice(0, matches.length ? matches[0].match.index : group.text.length), 'cd-group-instructions') +
-    rows.join('') + remaining.join('') + '</div>';
+    readingDiagram(group) + rows.join('') + remaining.join('') + '</div>';
 }
 
 const readingHighlights = ['Yellow', 'Light blue', 'Green', 'Red', 'Pink'];

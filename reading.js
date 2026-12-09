@@ -28,7 +28,9 @@ export function validatedReading(sections, keys) {
         if (!Number.isInteger(number) || number <= previous || number > 40) invalid();
         previous = number;
       }
-      return { text: group.text, numbers: group.numbers, choices: group.choices, unordered: group.unordered === true };
+      if (group.diagram !== undefined && group.diagram !== 'fragrance-sampling') invalid();
+      return { text: group.text, numbers: group.numbers, choices: group.choices, unordered: group.unordered === true,
+        ...(group.diagram ? { diagram: group.diagram } : {}) };
     });
     return { title: section.title, passage: section.passage, groups };
   });
