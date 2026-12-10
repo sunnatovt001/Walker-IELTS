@@ -47,7 +47,7 @@ Vercel → **Settings → Environment Variables** bo‘limida **Production** uch
 
 Google OAuth client’ning **Authorized redirect URIs** ro‘yxatiga `https://walker-ielts.vercel.app/api/oauth/google/callback` ni qo‘shing. Telegram Web Login’da loyiha domenini va `https://walker-ielts.vercel.app/api/oauth/telegram/callback` ni ruxsat etilgan qaytish manzili qilib qo‘shing. Client secret qiymatlarini Vercel’ga kiriting. Telegram bot tokeni o‘rniga Web Login client secret’ini ishlating.
 
-Google tasdiqlagan Gmail yoki Google Workspace emaili mavjud Walker hisobiga mos kelsa, hisob avtomatik bog‘lanadi. Boshqa email va Telegram orqali birinchi marta kirishda Walker hisobining o‘z email-paroli bilan bog‘lash talab qilinadi. Yangi o‘quvchi avval ustoz bergan taklif kodi orqali Walker hisobini ochadi. Login formasidagi parol Walker IELTS hisobiga tegishli.
+Google tasdiqlagan Gmail yoki Google Workspace emaili mavjud Walker hisobiga mos kelsa, hisob avtomatik bog‘lanadi. Boshqa email va Telegram orqali birinchi marta kirishda Walker hisobining o‘z email-paroli bilan bog‘lash talab qilinadi. Yangi o‘quvchi tasdiqlangan Gmail yoki Google Workspace hisobi bilan taklifsiz Walker akkauntini ochishi mumkin. U sinfga avtomatik qo‘shilmaydi: buning uchun ustoz bergan taklif kodi kerak. Login formasidagi parol Walker IELTS hisobiga tegishli.
 
 ## Admin panel
 

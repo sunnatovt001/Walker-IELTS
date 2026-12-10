@@ -436,6 +436,21 @@ async function handleOAuth(req, res, url, providerName, phase, token) {
     if (candidate) {
       await run('INSERT OR IGNORE INTO oauth_identities VALUES (?,?,?)', providerName, identity.subject, candidate.id);
       user = await findLinked();
+    } else if (providerName === 'google' && validEmail(identity.email)) {
+      // verifiedIdentity returns an email only for Google-authoritative addresses.
+      // Create an independent student, never a teacher or a class member.
+      const name = identity.email.split('@')[0].slice(0, 100);
+      const password = await passwordHash(oauthToken());
+      await db.batch([
+        { sql: `INSERT OR IGNORE INTO users(name,email,password,role)
+                SELECT ?,?,?,'student'
+                WHERE NOT EXISTS (SELECT 1 FROM oauth_identities WHERE provider=? AND subject=?)`,
+          args: [name, identity.email, password, providerName, identity.subject] },
+        { sql: `INSERT OR IGNORE INTO oauth_identities(provider,subject,user)
+                SELECT ?,?,id FROM users WHERE email=? AND role='student'`,
+          args: [providerName, identity.subject, identity.email] }
+      ], 'write');
+      user = await findLinked();
     }
   }
   if (user) {
