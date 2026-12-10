@@ -1343,7 +1343,7 @@ function editAssignment(existing) {
             ' MB. Assignment PDF: up to ' + adminUploadLimit / 1048576 + ' MB.</p>'
           : adminUploadLimit < 10 * 1024 * 1024
             ? '<p class="help">Attachments must be at most ' + adminUploadLimit / 1048576 + ' MB.</p>' : '') +
-        '<p class="help">Separate acceptable alternatives with |. An estimated IELTS band is available for 40-question assignments.</p>'
+        '<p class="help">Use one answer per line. Blank lines are ignored. Separate alternatives with / (with spaces, e.g. 8 / eight) or |. An estimated IELTS band is available for 40-question assignments.</p>'
       : '<label>Prompt and instructions<textarea name="prompt" required maxlength="40000">' +
         (sameKind ? esc(existing.prompt) : '') + '</textarea></label>';
     bindSource(kind);

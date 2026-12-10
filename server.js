@@ -591,7 +591,7 @@ async function saveAssignment(form, owner, existing, adminKey) {
   const keyLines = objective && typeof form.keys === 'string' ? form.keys.split(/\r?\n/).map(line => line.trim()) : [];
   const keys = keyLines.filter(Boolean);
   if (html && (!Number.isInteger(form.htmlQuestionCount) || form.htmlQuestionCount < 1 || form.htmlQuestionCount > 40 ||
-      keys.length !== form.htmlQuestionCount || keyLines.length !== keys.length || keys.some(key => key.length > 500))) {
+      keys.length !== form.htmlQuestionCount || keys.some(key => key.length > 500))) {
     fail(400, 'Enter an answer for every imported question, in order (1–40 questions, up to 500 characters per key).');
   }
   if (objective && (!keys.length || keys.length > 40 || keys.some(line => !line.split('|').some(normalize)))) fail(400, 'Enter 1–40 answers in the answer key, one per line.');

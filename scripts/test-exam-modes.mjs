@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { gradeAnswers } from '../reading.js';
 import { listeningSections } from '../public/listening-exam.js';
 
 const listeningPrompt = 'Part 1\nQuestions 1–2\n1. What colour?\n2. Which season?\nPart 2\nQuestions 3–4\n3. Which animal?\n4. Which fruit?';
@@ -27,6 +28,14 @@ function audioFixture() {
   clip.write('data',36); clip.writeUInt32LE(16000,40);
   return {name:'fixture.wav',type:'audio/wav',data:clip.toString('base64')};
 }
+
+test('Spaced slashes accept either spelling without splitting a fraction or changing stored grades', () => {
+  const normalize = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const keys = ['8 / eight', '1/2', '1000 | a thousand'];
+  assert.deepEqual(gradeAnswers(['8','1/2','1,000'],keys,null,normalize),[true,true,true]);
+  assert.deepEqual(gradeAnswers(['eight','1','a thousand'],keys,null,normalize),[true,false,true]);
+  assert.deepEqual(gradeAnswers(['8','1/2','1,000'],keys,null,normalize,2),[false,true,true]);
+});
 
 test('Listening part boundaries come from headings, with the standard 40-question fallback', () => {
   assert.deepEqual(listeningSections({kind:'Listening',questions:4,prompt:listeningPrompt}).map(p=>[p.start,p.end]), [[0,2],[2,4]]);
@@ -56,7 +65,7 @@ test('practice scores are private and independently scoped; both mocks are full 
       ['Reading',{cd},['winter','south','spring','summer'],[2,4],60],
       ['Listening',{audio:audioFixture(),htmlPrompt:listeningPrompt,htmlQuestionCount:4},['blue','winter','dog','pear'],[2,4],32]
     ]) {
-      const created = await call('admin/assignments',{kind,title:kind+' modes QA',level:'Academic',keys:answers.join('\n'),...material},admin);
+      const created = await call('admin/assignments',{kind,title:kind+' modes QA',level:'Academic',keys:(kind === 'Listening' ? ['blue / azure', 'winter', 'dog / hound', 'pear | pears'].join('\n\n') : answers.join('\n')),...material},admin);
       assert.equal(created.status,201,await created.clone().text());
       const {id} = await created.json();
       const path = 'assignments/' + id;
@@ -70,7 +79,7 @@ test('practice scores are private and independently scoped; both mocks are full 
         assert.equal((await audio('bytes=10-19','')).status,401);
       }
       const [start,end]=range;
-      const practice = {start,end,answers:['','',answers[2],answers[3]]};
+      const practice = {start,end,answers:['','',kind==='Listening'?'hound':answers[2],kind==='Listening'?'pears':answers[3]]};
       assert.equal((await call(path+'/submit',{answers},student)).status,409);
       const part = await call(path+'/practice-score',practice,student);
       assert.equal(part.status,200,await part.clone().text());

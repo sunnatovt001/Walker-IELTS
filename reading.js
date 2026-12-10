@@ -43,14 +43,18 @@ export function gradeAnswers(answers, keys, sections, normalize, recordedRaw = n
     const normalized = normalize(value);
     return /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(normalized) ? normalized.replaceAll(',', '') : normalized;
   };
-  const expected = keys.map(key => key.split('|').flatMap(option => {
+  const optionsFor = (separator) => keys.map(key => key.split(separator).flatMap(option => {
     // IELTS keys use parentheses for optional words or endings, e.g. "grouped (together)".
     const optional = /^([^()]*)\(([^()]+)\)([^()]*)$/.exec(option);
     return optional ? [option, optional[1] + optional[3], optional[1] + optional[2] + optional[3]] : [option];
   }).map(comparable).filter(Boolean));
-  const correct = matchAnswers(answers.map(comparable), expected, sections);
+  // A spaced slash is a separator; a compact slash can be literal (e.g. 1/2 or 12/10).
+  const responses = answers.map(comparable);
+  const correct = matchAnswers(responses, optionsFor(/\||\s+\/\s*|\/\s+/), sections);
   if (recordedRaw !== null && correct.filter(Boolean).length !== recordedRaw) {
-    // Keep reviews consistent with scores submitted before optional words and numeric variants were accepted.
+    const beforeSlash = matchAnswers(responses, optionsFor('|'), sections);
+    if (beforeSlash.filter(Boolean).length === recordedRaw) return beforeSlash;
+    // Keep older reviews consistent with scores stored before numeric and optional-word support.
     const original = keys.map(key => key.split('|').map(normalize).filter(Boolean));
     const previous = matchAnswers(answers.map(normalize), original, sections);
     if (previous.filter(Boolean).length === recordedRaw) return previous;
