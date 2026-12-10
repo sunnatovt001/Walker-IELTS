@@ -1028,6 +1028,30 @@ const submitButton = label => errorLine + '<button type="submit" class="btn">' +
 
 let adminAssignments = [];
 let adminUploadLimit = 0;
+let adminListeningAudioLimit = 0;
+
+async function uploadListeningAudio(file, progress, draft) {
+  if (file.size > adminListeningAudioLimit) throw new Error('Listening audio must be at most ' + adminListeningAudioLimit / 1048576 + ' MB.');
+  if (draft.file !== file || Date.now() - draft.started > 100 * 60000) {
+    progress.textContent = 'Preparing audio upload…';
+    const { id, chunkSize } = await api('admin/listening-audio/start', { size: file.size, mime: file.type });
+    Object.assign(draft, { file, id, chunkSize, next: 0, started: Date.now() });
+  }
+  while (draft.next * draft.chunkSize < file.size) {
+    const offset = draft.next * draft.chunkSize;
+    const chunk = file.slice(offset, offset + draft.chunkSize, file.type);
+    progress.textContent = 'Uploading audio… ' + Math.floor(offset * 100 / file.size) + '%';
+    try {
+      await api('admin/listening-audio/part', { id:draft.id, part:draft.next, data:(await upload(chunk, draft.chunkSize)).data });
+    } catch (error) {
+      if (/expired|upload changed/i.test(error.message)) draft.file = null;
+      throw error;
+    }
+    draft.next++;
+  }
+  progress.textContent = 'Audio uploaded. Saving assignment…';
+  return draft.id;
+}
 
 async function loadAdmin() {
   document.title = 'Admin | Walker IELTS';
@@ -1035,6 +1059,7 @@ async function loadAdmin() {
     const state = await api('admin/session');
     if (readRoute().page !== 'admin') return;
     adminUploadLimit = state.maxUpload;
+    adminListeningAudioLimit = state.maxListeningAudio || 0;
     if (state.signedIn) await showAdminAssignments();
     else adminLogin();
   } catch (error) {
@@ -1121,6 +1146,7 @@ function editAssignment(existing) {
   confirmDialogClose = () => !dirty || window.confirm('Discard unsaved changes to this assignment?');
   const publish = selector.form.querySelector('[type=submit]');
   let saving = false;
+  const listeningDraft = {};
   function updatePublish() {
     const source = fields.querySelector('[data-source]')?.value;
     const importing = source === 'html';
@@ -1305,13 +1331,18 @@ function editAssignment(existing) {
         '<textarea data-html-preview aria-label="Imported test text" rows="7" maxlength="40000"></textarea></details>' +
         '<label>Number of questions<input data-html-count type="number" min="1" max="40" step="1" required></label><div class="answer-grid" data-html-answers></div></div></div>' +
         (kind === 'Listening' ? '<label>' + (hasAudio ? 'Replace listening audio (optional)' : 'Listening audio') +
-          '<input name="audio" type="file" accept="audio/*"' + (hasAudio ? '' : ' required') + '></label>' :
+          '<input name="audio" type="file" accept="audio/*"' + (hasAudio ? '' : ' required') + '></label>' +
+          '<p data-listening-upload-progress class="help" role="status"></p>' :
           '<label>Reading test type<select name="level"' + (locked ? ' disabled' : '') +
           '><option value="Academic">Academic</option><option value="General"' + (general ? ' selected' : '') +
           '>General Training</option></select></label>') +
         '<div><label>Answer key<textarea name="keys" required placeholder="One answer per line"' + (locked ? ' readonly' : '') + '>' +
         (sameKind ? esc(existing.keys.join('\n')) : '') + '</textarea></label></div>' +
-        (adminUploadLimit < 10 * 1024 * 1024 ? '<p class="help">The PDF and audio together must be at most ' + (adminUploadLimit / 1048576) + ' MB.</p>' : '') +
+        (kind === 'Listening' && adminListeningAudioLimit
+          ? '<p class="help">Listening audio: up to ' + adminListeningAudioLimit / 1048576 +
+            ' MB. Assignment PDF: up to ' + adminUploadLimit / 1048576 + ' MB.</p>'
+          : adminUploadLimit < 10 * 1024 * 1024
+            ? '<p class="help">Attachments must be at most ' + adminUploadLimit / 1048576 + ' MB.</p>' : '') +
         '<p class="help">Separate acceptable alternatives with |. An estimated IELTS band is available for 40-question assignments.</p>'
       : '<label>Prompt and instructions<textarea name="prompt" required maxlength="40000">' +
         (sameKind ? esc(existing.prompt) : '') + '</textarea></label>';
@@ -1343,19 +1374,25 @@ function editAssignment(existing) {
       }
     }
     if (locked && existing.level) form.level = existing.level;
-    if (adminUploadLimit < 10 * 1024 * 1024 && (form.pdf?.size || 0) + (form.audio?.size || 0) > adminUploadLimit) {
+    const stageAudio = form.kind === 'Listening' && adminListeningAudioLimit > 0 && form.audio?.size > 0;
+    if (!stageAudio && adminUploadLimit < 10 * 1024 * 1024 && (form.pdf?.size || 0) + (form.audio?.size || 0) > adminUploadLimit) {
       throw new Error('The PDF and audio together must be at most ' + (adminUploadLimit / 1048576) + ' MB.');
     }
     saving = true;
     updatePublish();
     try {
       form.pdf = await upload(form.pdf, adminUploadLimit);
-      form.audio = await upload(form.audio, adminUploadLimit);
+      if (stageAudio) {
+        form.audioUpload = await uploadListeningAudio(form.audio, fields.querySelector('[data-listening-upload-progress]'), listeningDraft);
+        delete form.audio;
+      } else form.audio = await upload(form.audio, adminUploadLimit);
       await api(existing ? 'admin/assignments/' + existing.id + '/edit' : 'admin/assignments', form);
       modal.close();
       await showAdminAssignments(existing ? 'Assignment updated.' : 'Assignment published.');
     } finally {
       saving = false;
+      const progress = fields.querySelector('[data-listening-upload-progress]');
+      if (progress) progress.textContent = '';
       updatePublish();
     }
   });

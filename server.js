@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import { catalogSchema, createCatalog } from './catalog.js';
 import { mockPackSchema, createMockPacks } from './mock-packs.js';
 import { gradeAnswers, questionGroups, readCdPrompt, readingFormat, validatedReading } from './reading.js';
@@ -15,6 +16,10 @@ import { mkdirSync, readFileSync } from 'node:fs';
 const vercel = process.env.VERCEL === '1';
 const demo = !vercel && process.env.WALKER_DEMO === '1';
 const fileLimit = (vercel ? 3 : 10) * 1024 * 1024;
+const listeningAudioLimit = 20 * 1024 * 1024;
+const listeningChunkSize = 1024 * 1024;
+const listeningAudioType = /^audio\/(mpeg|mp4|wav|x-wav|ogg|webm|aac|flac)$/;
+const uploadIdPattern = /^[a-f0-9]{48}$/;
 let db;
 let initialization;
 
@@ -31,6 +36,16 @@ function openDatabase() {
 }
 
 const schema = `
+  CREATE TABLE IF NOT EXISTS listening_audio_uploads (
+    id TEXT PRIMARY KEY, admin_key TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT NOT NULL,
+    expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS listening_audio_parts (
+    upload TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL,
+    PRIMARY KEY(upload,part)
+  );
+  CREATE INDEX IF NOT EXISTS listening_audio_expiry ON listening_audio_uploads(expires);
+
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL, teacher INTEGER REFERENCES users(id),
@@ -200,7 +215,7 @@ function file(value, type) {
   const buffer = Buffer.from(value.data, 'base64');
   if (!buffer.length || buffer.length > fileLimit) fail(413, 'The file must be at most ' + (fileLimit / 1048576) + ' MB.');
   if (type === 'pdf' && buffer.subarray(0, 5).toString() !== '%PDF-') fail(400, 'Select a PDF file.');
-  if (type === 'audio' && !/^audio\/(mpeg|mp4|wav|x-wav|ogg|webm|aac|flac)$/.test(value.type || '')) fail(400, 'Select an audio file.');
+  if (type === 'audio' && !listeningAudioType.test(value.type || '')) fail(400, 'Select an audio file.');
   return buffer;
 }
 
@@ -494,7 +509,57 @@ async function adminSession(res, hash) {
   setCookie(res, 'walker_admin', token, adminAge);
 }
 
-async function saveAssignment(form, owner, existing) {
+async function listeningUpload(req, res, path, adminKey) {
+  const form = await body(req);
+  if (path === '/api/admin/listening-audio/start') {
+    const { size, mime } = form;
+    if (!Number.isInteger(size) || size < 1 || size > listeningAudioLimit) fail(413, 'Listening audio must be at most 20 MB.');
+    if (!listeningAudioType.test(mime || '')) fail(400, 'Select an audio file.');
+    const now = Date.now();
+    const expired = 'SELECT id FROM listening_audio_uploads WHERE expires<? AND NOT EXISTS (SELECT 1 FROM assignments WHERE audio=listening_audio_uploads.id)';
+    await db.batch([
+      { sql:'DELETE FROM listening_audio_parts WHERE upload IN (' + expired + ')', args:[now] },
+      { sql:'DELETE FROM listening_audio_uploads WHERE id IN (' + expired + ')', args:[now] }
+    ], 'write');
+    const id = randomBytes(24).toString('hex');
+    const created = await run(`INSERT INTO listening_audio_uploads
+      SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM listening_audio_uploads u WHERE admin_key=? AND expires>?
+      AND NOT EXISTS (SELECT 1 FROM assignments WHERE audio=u.id))<4`,
+      id, adminKey, size, mime, now + 2 * 60 * 60 * 1000, adminKey, now);
+    if (!created.rowsAffected) fail(429, 'Too many unfinished audio uploads. Try again later.');
+    return send(res, { id, chunkSize: listeningChunkSize }, 201);
+  }
+  if (typeof form.id !== 'string' || !uploadIdPattern.test(form.id)) fail(400, 'Invalid audio upload.');
+  const upload = await get('SELECT size FROM listening_audio_uploads WHERE id=? AND admin_key=? AND expires>?', form.id, adminKey, Date.now());
+  if (!upload) fail(404, 'Audio upload expired. Select the audio again.');
+  const { part, data } = form;
+  const expected = Math.min(listeningChunkSize, upload.size - part * listeningChunkSize);
+  if (!Number.isInteger(part) || part < 0 || expected <= 0 || typeof data !== 'string' ||
+      data.length !== Math.ceil(expected / 3) * 4) fail(400, 'Invalid audio chunk.');
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length !== expected) fail(400, 'Invalid audio chunk.');
+  const result = await run(`INSERT OR IGNORE INTO listening_audio_parts
+    SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM listening_audio_uploads WHERE id=? AND admin_key=? AND expires>?)
+    AND NOT EXISTS (SELECT 1 FROM assignments WHERE audio=?)`, form.id, part, bytes, form.id, adminKey, Date.now(), form.id);
+  if (!result.rowsAffected) {
+    const old = await get('SELECT bytes FROM listening_audio_parts WHERE upload=? AND part=?', form.id, part);
+    if (!old || !Buffer.from(old.bytes).equals(bytes)) fail(409, 'Audio upload changed. Select the audio again.');
+  }
+  return send(res, {});
+}
+
+async function validateListeningUpload(id, adminKey) {
+  if (typeof id !== 'string' || !uploadIdPattern.test(id)) fail(400, 'Invalid audio upload.');
+  const audio = await get(`SELECT u.mime,u.size,COUNT(p.part) AS parts,SUM(LENGTH(p.bytes)) AS total
+    FROM listening_audio_uploads u LEFT JOIN listening_audio_parts p ON p.upload=u.id
+    WHERE u.id=? AND u.admin_key=? AND u.expires>? GROUP BY u.id`, id, adminKey, Date.now());
+  if (!audio || audio.parts !== Math.ceil(audio.size / listeningChunkSize) || audio.total !== audio.size) {
+    fail(400, 'Finish uploading the listening audio before publishing.');
+  }
+  return audio.mime;
+}
+
+async function saveAssignment(form, owner, existing, adminKey) {
   const objective = ['Reading', 'Listening'].includes(form.kind);
   const cd = form.kind === 'Reading' && form.cd !== undefined;
   const html = form.htmlPrompt !== undefined;
@@ -514,9 +579,12 @@ async function saveAssignment(form, owner, existing) {
   const newPdf = objective && !cd ? file(form.pdf, 'pdf') : null;
   const pdf = objective && !cd && !html ? newPdf || (preserveFiles ? existing.pdf : null) : null;
   const newAudio = form.kind === 'Listening' ? file(form.audio, 'audio') : null;
-  const audio = form.kind === 'Listening' ? newAudio || (preserveFiles ? existing.audio : null) : null;
-  const audioType = newAudio ? form.audio.type : audio ? existing.audio_type : null;
-  if (vercel && (pdf?.byteLength || 0) + (audio?.byteLength || 0) > fileLimit) fail(413, 'The PDF and audio together must be at most 3 MB.');
+  const audioId = form.audioUpload;
+  if (audioId !== undefined && (form.kind !== 'Listening' || newAudio)) fail(400, 'Provide one listening audio file.');
+  const stagedMime = audioId === undefined ? null : await validateListeningUpload(audioId, adminKey);
+  const audio = form.kind === 'Listening' ? audioId || newAudio || (preserveFiles ? existing.audio : null) : null;
+  const audioType = stagedMime || (newAudio ? form.audio.type : audio ? existing.audio_type : null);
+  if (vercel && (pdf?.byteLength || 0) + (audio?.byteLength || 0) > fileLimit) fail(413, 'The PDF and inline audio together must be at most 3 MB.');
   // Older demo and imported assignments can contain an inline text passage.
   if (objective && !cd && !html && !pdf && !preserveFiles) fail(400, 'Upload a PDF or import an HTML test.');
   if (form.kind === 'Listening' && !audio) fail(400, 'Upload the listening audio file.');
@@ -601,23 +669,40 @@ function validateAnswers(answers, count) {
   }
 }
 
-function sendExamAudio(req, res, bytes, type) {
+async function streamListeningUpload(req, res, id, type) {
+  const row = await get('SELECT size FROM listening_audio_uploads WHERE id=?', id);
+  if (!row) fail(404, 'File not found.');
+  async function* chunks(start, end) {
+    for (let part = Math.floor(start / listeningChunkSize); part <= Math.floor(end / listeningChunkSize); part++) {
+      const segment = await get('SELECT bytes FROM listening_audio_parts WHERE upload=? AND part=?', id, part);
+      if (!segment) throw new Error('Missing listening audio chunk.');
+      const offset = part * listeningChunkSize;
+      yield Buffer.from(segment.bytes).subarray(Math.max(0, start - offset), end - offset + 1);
+    }
+  }
+  return sendExamAudio(req, res, row.size, type, async (start, end) => {
+    try { await pipeline(chunks(start, end), res); }
+    catch (error) { if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error; }
+  });
+}
+
+function sendExamAudio(req, res, size, type, sendBytes) {
   const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
   const requested = typeof req.headers.range === 'string' && !req.headers['if-range'] ? req.headers.range : '';
   const match = /^bytes=(\d*)-(\d*)$/.exec(requested);
   if (match && (match[1] || match[2])) {
-    const size = bytes.length;
     const suffix = match[1] === '';
     const start = suffix ? Math.max(0, size - Number(match[2])) : Number(match[1]);
     const end = Math.min(size - 1, suffix || !match[2] ? size - 1 : Number(match[2]));
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) {
       return res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + size }).end();
     }
-    const part = bytes.subarray(start, end + 1);
-    return res.writeHead(206, { ...headers, 'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
-      'Content-Length': part.length }).end(req.method === 'HEAD' ? undefined : part);
+    res.writeHead(206, { ...headers, 'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
+      'Content-Length': end - start + 1 });
+    return req.method === 'HEAD' ? res.end() : sendBytes(start, end);
   }
-  return res.writeHead(200, { ...headers, 'Content-Length': bytes.length }).end(req.method === 'HEAD' ? undefined : bytes);
+  res.writeHead(200, { ...headers, 'Content-Length': size });
+  return req.method === 'HEAD' ? res.end() : sendBytes(0, size - 1);
 }
 
 async function readingTimer(user, assignment, form) {
@@ -819,7 +904,7 @@ async function handleAdmin(req, res, path) {
   const key = token ? oauthDigest(token) : '';
   const admin = account && key && await get('SELECT key FROM admin_sessions WHERE key=? AND password_version=? AND expires>?',
     key, oauthDigest(account.password), Date.now());
-  if (path === '/api/admin/session' && req.method === 'GET') return send(res, { signedIn: Boolean(admin), maxUpload: fileLimit });
+  if (path === '/api/admin/session' && req.method === 'GET') return send(res, { signedIn: Boolean(admin), maxUpload: fileLimit, maxListeningAudio: listeningAudioLimit });
   if (path === '/api/admin/login' && req.method === 'POST') {
     const form = await body(req);
     const rateKey = await checkLoginRate(req);
@@ -835,6 +920,9 @@ async function handleAdmin(req, res, path) {
     return send(res, {});
   }
   if (!admin) fail(401, 'Sign in to the admin panel.');
+  if (req.method === 'POST' && ['/api/admin/listening-audio/start', '/api/admin/listening-audio/part'].includes(path)) {
+    return listeningUpload(req, res, path, key);
+  }
   if (path === '/api/admin/logout' && req.method === 'POST') {
     await run('DELETE FROM admin_sessions WHERE key=?', key);
     setCookie(res, 'walker_admin', '', 0);
@@ -922,7 +1010,7 @@ async function handleAdmin(req, res, path) {
           cd, keys: JSON.parse(row.keys) };
       }));
     }
-    if (req.method === 'POST') return send(res, { id: await saveAssignment(await body(req), owner) }, 201);
+    if (req.method === 'POST') return send(res, { id: await saveAssignment(await body(req), owner, null, key) }, 201);
   }
   const change = /^\/api\/admin\/assignments\/(\d+)\/(edit|delete)$/.exec(path);
   if (change && req.method === 'POST') {
@@ -930,7 +1018,7 @@ async function handleAdmin(req, res, path) {
     if (change[2] === 'edit') {
       const existing = await get('SELECT * FROM assignments WHERE id=? AND teacher=?', id, owner.id);
       if (!existing) fail(404, 'Assignment not found.');
-      return send(res, { id: await saveAssignment(await body(req), owner, existing) });
+      return send(res, { id: await saveAssignment(await body(req), owner, existing, key) });
     }
     const results = await db.batch([
       { sql: 'DELETE FROM submissions WHERE assignment IN (SELECT id FROM assignments WHERE id=? AND teacher=?)', args: [id, owner.id] },
@@ -1173,8 +1261,10 @@ export async function handler(req, res) {
       const column = attachment[2];
       const row = await scopedAssignment(user, Number(attachment[1]), column + ',audio_type');
       if (!row[column]) fail(404, 'File not found.');
+      if (column === 'audio' && typeof row.audio === 'string') return await streamListeningUpload(req, res, row.audio, row.audio_type);
       const bytes = Buffer.from(row[column]);
-      if (column === 'audio') return sendExamAudio(req, res, bytes, row.audio_type);
+      if (column === 'audio') return sendExamAudio(req, res, bytes.length, row.audio_type,
+        (start, end) => res.end(bytes.subarray(start, end + 1)));
       return res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(bytes);
     }
     const timer = /^\/api\/assignments\/(\d+)\/timer$/.exec(path);
