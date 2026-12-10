@@ -15,7 +15,7 @@ export const questionGroups = sections => sections.flatMap(section => section.gr
 export function validatedReading(sections, keys) {
   const invalid = () => { throw Object.assign(new Error('Check the CD passages, question numbers, choices, and answer key.'), { status: 400 }); };
   const text = (value, limit) => typeof value === 'string' && value.trim() && value.length <= limit;
-  if (!Array.isArray(sections) || sections.length !== 3) invalid();
+  if (!Array.isArray(sections) || sections.length < 1 || sections.length > 3) invalid();
   let previous = 0;
   const clean = sections.map(section => {
     if (!section || !text(section.title, 180) || !text(section.passage, 40000) ||

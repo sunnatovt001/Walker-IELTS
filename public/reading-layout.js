@@ -1,0 +1,57 @@
+// Text stays inert. Only a complete ascending set of explicit numbered
+// answer markers is eligible for inline layout; other groups use normal rows.
+const blank = /(?:\[(\d{1,2})\]|\((\d{1,2})\)|(?<![\d\w])(\d{1,2}))(?:[ \t]*[.):])?[ \t]*(?:_{2,}|\.{3,}|…+)/g;
+const heading = /^Questions?\s+\d{1,2}(?:\s*[-–—]\s*\d{1,2})?\s*[:.]?$/i;
+
+export function passageParagraphs(passage) {
+  return passage.trim().split(/(?:\r\n?|\n)[ \t]*/u).map(line => line.trim()).filter(Boolean);
+}
+
+export function inlineReadingGroup(group) {
+  if (group.unordered || group.choices.length) return null;
+  const text = group.text.replace(/\r\n?/g, '\n').trim();
+  const markerNumber = match => Number(match[1] || match[2] || match[3]);
+  const all = [...text.matchAll(blank)].filter(match => group.numbers.includes(markerNumber(match)));
+  if (!all.length || all.length !== group.numbers.length ||
+      !all.every((match, i) => markerNumber(match) === group.numbers[i])) return null;
+
+  const prefixEnd = text.lastIndexOf('\n', all[0].index - 1) + 1;
+  const instructions = text.slice(0, prefixEnd).trim().split('\n').filter(Boolean);
+  const label = heading.test(instructions[0] || '') ? instructions.shift() : '';
+  const flow = /\bflow[ -]?chart\b/i.test(instructions.join(' ')) && !group.diagram;
+  let title = '';
+  const tip = instructions.at(-1) || '';
+  if (flow && tip.length < 100 && /[\p{L}]/u.test(tip) &&
+      !/[.!?:]$/.test(tip) && !/^(?:complete|choose|write|no more|use|answer)\b/i.test(tip)) {
+    title = instructions.pop();
+  }
+
+  const lines = [];
+  let runningIndex = prefixEnd;
+  for (const line of text.slice(prefixEnd).split('\n')) {
+    let cursor = 0;
+    const fragments = [];
+    for (const match of line.matchAll(blank)) {
+      const index = all.findIndex(original => original.index === runningIndex + match.index);
+      if (index < 0) continue;
+      fragments.push(line.slice(cursor, match.index), { number: group.numbers[index], index });
+      cursor = match.index + match[0].length;
+    }
+    fragments.push(line.slice(cursor));
+    if (line.trim()) lines.push(fragments);
+    runningIndex += line.length + 1;
+  }
+  if (!flow) return { label, instructions, flow, title, rows: lines.map(line => [line]) };
+
+  const rows = [];
+  let step = [];
+  for (const line of lines) {
+    step.push(line);
+    if (line.some(part => typeof part !== 'string')) {
+      rows.push(step);
+      step = [];
+    }
+  }
+  if (step.length) rows.at(-1).push(...step);
+  return { label, instructions, flow, title, rows };
+}

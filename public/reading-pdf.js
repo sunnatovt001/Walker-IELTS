@@ -289,11 +289,11 @@ function parseGeneric(pages) {
   }
   const tests = [];
   for (const { number, parts } of candidates) {
-    if (parts.length !== 3) continue;
+    if (!parts.length || parts.length > 3) continue;
     const headings = parts.map(part => part.findIndex(line => questionsHeading.test(line)));
     if (headings.some(index => index < 1)) continue;
     const firsts = parts.map((part, i) => Number(questionsHeading.exec(part[headings[i]])[1]));
-    if (firsts[0] !== 1 || firsts[1] <= firsts[0] || firsts[2] <= firsts[1] || firsts[2] > 40) continue;
+    if (firsts[0] !== 1 || firsts.some((first, i) => first > 40 || (i && first <= firsts[i - 1]))) continue;
     const sections = parts.map((part, i) => {
       const passage = part.slice(0, headings[i]).filter(line => !skipLine.test(line));
       const questionLines = part.slice(headings[i]);
@@ -304,7 +304,7 @@ function parseGeneric(pages) {
         return item ? [Number(item[1])] : [];
       }).filter(value => value <= 40);
       const last = Math.max(...printedNumbers);
-      if (i < 2 && last !== firsts[i + 1] - 1) return null;
+      if (i < parts.length - 1 && last !== firsts[i + 1] - 1) return null;
       return makeSection(passage.shift() || 'Passage ' + (i + 1), passage, questionLines, firsts[i], last);
     });
     if (sections.some(section => !section)) continue;
@@ -360,7 +360,7 @@ export async function extractReadingTests(file, onProgress, signal) {
       throw new Error('This PDF contains no selectable text. Upload a text-based PDF or run OCR on the scan first.');
     }
     const tests = knownBook ? parseBook(pages) : parseGeneric(pages);
-    if (!tests.length) throw new Error('No complete Reading tests found. Use a PDF with selectable text and clear Passage 1–3 and Questions headings.');
+    if (!tests.length) throw new Error('No complete Reading tests found. Use a PDF with selectable text and clear Passage and Questions headings.');
     return tests;
   } finally {
     await task.destroy();

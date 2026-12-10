@@ -1,4 +1,5 @@
 import { openCatalogAdmin } from './catalog-admin.js';
+import { inlineReadingGroup, passageParagraphs } from './reading-layout.js';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -1114,10 +1115,12 @@ function editAssignment(existing) {
   const publish = selector.form.querySelector('[type=submit]');
   let saving = false;
   function updatePublish() {
-    const importing = fields.querySelector('[data-source]')?.value === 'html';
+    const source = fields.querySelector('[data-source]')?.value;
+    const importing = source === 'html';
     const preview = fields.querySelector('[data-html-preview]');
     const answers = [...fields.querySelectorAll('[data-html-answer]:enabled')];
-    publish.disabled = saving || (importing && (!preview?.value.trim() || !answers.length ||
+    publish.disabled = saving || (source === 'pdf' && Boolean(fields.querySelector('[name=pdf]')?.parsing)) ||
+      (importing && (!preview?.value.trim() || !answers.length ||
       answers.some(input => !input.value.split('|').some(value => value.trim()))));
   }
   function bindSource(kind) {
@@ -1133,6 +1136,8 @@ function editAssignment(existing) {
     const review = html.querySelector('[data-html-review]');
     let parsed = false;
     const manual = fields.querySelector('[name=keys]');
+    const pdfStatus = fields.querySelector('[data-pdf-reading-status]');
+    const pdfPicker = fields.querySelector('[data-pdf-reading-test]');
     let version = 0;
     function showSource() {
       const importing = source.value === 'html';
@@ -1216,6 +1221,58 @@ function editAssignment(existing) {
         if (version === current) showSource();
       }
     };
+    if (kind === 'Reading' && !locked) {
+      let request;
+      let tests = [];
+      let autoTitle = '';
+      const selectTest = () => {
+        const test = tests[Number(pdfPicker.value)];
+        if (!test) return;
+        pdf.cdSections = test.sections;
+        manual.value = test.keys.join('\n');
+        const titleField = selector.form.elements.title;
+        if (!titleField.value.trim() || titleField.value === autoTitle) titleField.value = autoTitle = test.title;
+        const missing = test.keys.filter(key => !key.trim()).length;
+        pdfStatus.textContent = 'CD Reading · ' + test.keys.length + ' questions detected. ' +
+          (missing ? 'Fill the ' + missing + ' missing answers and check the key before publishing.' :
+            'Check the extracted answer key before publishing.');
+      };
+      pdfPicker.onchange = selectTest;
+      pdf.onchange = async () => {
+        request?.abort();
+        const selected = pdf.files[0];
+        const controller = new AbortController();
+        request = controller;
+        if (pdf.cdSections) manual.value = '';
+        pdf.cdSections = null;
+        pdf.parsing = Boolean(selected);
+        pdfPicker.replaceChildren();
+        pdfPicker.parentElement.hidden = true;
+        pdfStatus.textContent = selected ? 'Checking PDF for passages and questions…' : '';
+        updatePublish();
+        if (!selected) return;
+        try {
+          const { extractReadingTests } = await import('./reading-pdf.js');
+          tests = await extractReadingTests(selected, (done, total) => {
+            if (!controller.signal.aborted) pdfStatus.textContent = 'Reading PDF: ' + done + ' of ' + total + ' pages…';
+          }, controller.signal);
+          if (controller.signal.aborted) return;
+          tests.forEach((test, i) => pdfPicker.add(new Option(test.title, String(i))));
+          pdfPicker.parentElement.hidden = tests.length < 2;
+          selectTest();
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            pdfStatus.textContent = error.message + ' You can still publish this as a regular PDF assignment with a manual answer key.';
+          }
+        } finally {
+          if (!controller.signal.aborted) {
+            pdf.parsing = false;
+            updatePublish();
+          }
+        }
+      };
+      modal.addEventListener('close', () => request?.abort(), { once: true });
+    }
     showSource();
   }
   function renderFields() {
@@ -1233,7 +1290,9 @@ function editAssignment(existing) {
     fields.innerHTML = ['Listening', 'Reading'].includes(kind)
       ? '<label>Test material<select data-source>' + (sameKind ? '<option value="keep">Keep current material</option>' : '') +
         '<option value="pdf">PDF file</option><option value="html">HTML file</option></select></label>' +
-        '<div><label>Assignment PDF<input name="pdf" type="file" accept=".pdf,application/pdf" required></label></div>' +
+        '<div><label>Assignment PDF<input name="pdf" type="file" accept=".pdf,application/pdf" required></label>' +
+        (kind === 'Reading' ? '<p class="help" data-pdf-reading-status role="status"></p>' +
+          '<label hidden>Reading test<select data-pdf-reading-test></select></label>' : '') + '</div>' +
         '<div data-html-section hidden><label>Test HTML<input type="file" data-html-file accept=".html,.htm,text/html" required></label>' +
         '<p class="help" role="status"></p><div data-html-review hidden><details><summary>Preview imported text</summary>' +
         '<textarea data-html-preview aria-label="Imported test text" rows="7" maxlength="40000"></textarea></details>' +
@@ -1267,6 +1326,14 @@ function editAssignment(existing) {
       const sections = fields.querySelector('[data-html-section]').cdSections;
       if (sections) form.cd = sections;
       else { form.htmlPrompt = prompt; form.htmlQuestionCount = answers.length; }
+    }
+    if (form.kind === 'Reading' && fields.querySelector('[data-source]')?.value === 'pdf') {
+      const pdf = fields.querySelector('[name=pdf]');
+      if (pdf.parsing) throw new Error('Wait until the Reading PDF has been checked.');
+      if (pdf.cdSections) {
+        form.cd = pdf.cdSections;
+        delete form.pdf;
+      }
     }
     if (locked && existing.level) form.level = existing.level;
     if (adminUploadLimit < 10 * 1024 * 1024 && (form.pdf?.size || 0) + (form.audio?.size || 0) > adminUploadLimit) {
@@ -1632,7 +1699,24 @@ function renderCdGroup(group, offset, checks) {
   const answer = (number, index) => checks
     ? cdAnswerReview(checks.get(number))
     : cdAnswerControl(group, number, offset + index);
-  const anchor = /^(\d{1,2})[.)]?\s+(?=\S)|\(?(\d{1,2})\)?\s*(?:_{3,}|[.…]{3,})/gm;
+  const layout = !checks && inlineReadingGroup(group);
+  if (layout) {
+    const lines = layout.rows.map(row => row.map(line => line.map(part => typeof part === 'string'
+      ? esc(part)
+      : '<label class="cd-inline-answer" data-question="' + part.number + '"><span aria-hidden="true">' +
+        part.number + '</span><input name="cd-answer-' + (offset + part.index) + '" aria-label="Answer ' +
+        part.number + '" maxlength="500" autocomplete="off"></label>').join('')).join(layout.flow ? ' ' : '<br>'));
+    const rows = layout.flow
+      ? '<div class="cd-flow">' + lines.map(line => '<div class="cd-flow-step">' + line + '</div>').join('') + '</div>'
+      : '<div class="cd-inline-copy">' + lines.map(line => '<div>' + line + '</div>').join('') + '</div>';
+    return '<div class="cd-question-group cd-inline-group">' +
+      (layout.label ? '<h3 class="cd-question-heading">' + esc(layout.label) + '</h3>' : '') +
+      (layout.instructions.length ? '<div class="cd-inline-instructions">' +
+        layout.instructions.map(line => '<p>' + esc(line) + '</p>').join('') + '</div>' : '') +
+      (layout.title ? '<h4 class="cd-flow-title">' + esc(layout.title) + '</h4>' : '') +
+      readingDiagram(group) + rows + '</div>';
+  }
+  const anchor = /(?:\[|\()?\b(\d{1,2})(?:\]|\))?[ \t]*(?:_{3,}|[.…]{3,})|^(\d{1,2})[.)]?[ \t]+(?=\S)/gm;
   const matches = [];
   let next = 0;
   if (!group.unordered) {
@@ -1648,8 +1732,8 @@ function renderCdGroup(group, offset, checks) {
   const rows = matches.map(({ match, number, index }, i) => {
     const body = group.text.slice(match.index + match[0].length, matches[i + 1]?.match.index);
     return '<div class="cd-question-row" tabindex="-1" data-question="' + number + '"><span class="cd-question-number">' + number + '</span><div>' +
-      (match[2] ? '<span class="cd-blank">Blank ' + number + '</span>' : prompt(body, 'cd-question-text')) +
-      answer(number, index) + (match[2] ? prompt(body, 'cd-question-text cd-continuation') : '') + '</div></div>';
+      (match[1] ? '<span class="cd-blank">Blank ' + number + '</span>' : prompt(body, 'cd-question-text')) +
+      answer(number, index) + (match[1] ? prompt(body, 'cd-question-text cd-continuation') : '') + '</div></div>';
   });
   const remaining = group.numbers.flatMap((number, index) => matches.some(item => item.index === index) ? [] :
     ['<div class="cd-question-row" tabindex="-1" data-question="' + number + '"><span class="cd-question-number">' + number + '</span><div>' +
@@ -1734,8 +1818,10 @@ function openCdReading(assignment, result, mode = 'practice') {
   const sections = assignment.cd.map((section, index) => {
     partNumbers.push(section.groups.flatMap(group => group.numbers));
     return '<section class="cd-part" ' + (index ? 'hidden' : '') + '>' +
-      '<div class="cd-passage" tabindex="0" aria-label="Reading passage"><h3>' + esc(section.title) +
-      '</h3><div class="cd-passage-copy">' + esc(section.passage) + '</div></div>' +
+      '<div class="cd-passage" tabindex="0" aria-label="Reading passage"><p class="cd-passage-number">Reading Passage ' +
+      (index + 1) + '</p><h3>' + esc(section.title) +
+      '</h3><div class="cd-passage-copy">' + passageParagraphs(section.passage).map(paragraph =>
+        '<p>' + esc(paragraph) + '</p>').join('') + '</div></div>' +
       '<div class="cd-questions" tabindex="0" aria-label="Questions">' + section.groups.map(group => {
         const markup = renderCdGroup(group, answerCount, checks);
         answerCount += group.numbers.length;
@@ -1751,20 +1837,25 @@ function openCdReading(assignment, result, mode = 'practice') {
       '" data-answer-index="' + answerIndex++ + '" aria-label="Question ' + number + '">' + number + '</button>').join('') +
     '</div></div>').join('');
   const tag = result ? 'div' : 'form';
-  const timer = result ? '' : '<div class="cd-timer"><span class="cd-time"><span>Time remaining</span>' +
-    '<strong data-reading-time>—</strong></span><button type="button" class="btn light" data-reading-pause>Start or reopen test</button>' +
-    '<span class="help" data-reading-status role="status">The timer runs until you pause or submit.</span></div>';
+  const timer = result ? '' : '<div class="cd-timer"><span class="cd-time"><strong data-reading-time>—</strong><span>remaining</span></span>' +
+    '<button type="button" class="btn light" data-reading-pause>Start or reopen test</button></div>';
+  const readingStatus = result ? '' : '<div class="cd-reading-status" data-reading-status role="status"></div>';
   const jump = '<nav class="cd-jump" aria-label="Jump within passage">' +
     '<button type="button" class="btn light" data-cd-jump="passage">Read passage</button>' +
     '<button type="button" class="btn light" data-cd-jump="questions">Go to questions</button></nav>';
   const palette = '<div class="cd-highlight-palette" role="group" aria-label="Highlight color" hidden>' +
     readingHighlights.map((name, index) => '<button type="button" class="cd-color-' + index + '" data-highlight-color="cd-color-' +
       index + '" aria-label="Highlight ' + name.toLowerCase() + '" title="' + name + '"></button>').join('') + '</div>';
-  openModal(assignment.title, '<' + tag + ' class="cd-test">' + summary +
-    '<div class="cd-toolbar">' + timer + jump + '</div><div class="cd-tools">' +
-    '<a class="cd-telegram btn light" href="https://t.me/walker_ielts" target="_blank" rel="noopener">' + providerIcons.telegram + 'Walker IELTS</a>' +
+  openModal(assignment.title, '<' + tag + ' class="cd-test">' +
+    '<header class="cd-test-bar"><div class="cd-exam-brand"><strong>Walker IELTS</strong><h2 class="cd-exam-title">' +
+    esc(assignment.title) + '</h2></div>' + timer +
+    '<div class="cd-header-actions"><details class="cd-settings cd-tools"><summary>Settings</summary>' +
     '<div class="cd-utility"><label>Text size<select name="text-size"><option value="standard">Standard</option><option value="large">Large</option></select></label>' +
-    '<button type="button" class="btn light" data-clear-highlight>Clear highlights</button></div></div>' + sections +
+    '<button type="button" class="btn light" data-clear-highlight>Clear highlights</button></div></details>' +
+    '<button type="button" class="modal-close" data-action="close" aria-label="Close">' + icon('close', 18) +
+    '</button></div></header>' + readingStatus + summary +
+    '<div class="cd-part-strip"><strong data-active-reading-part></strong><span data-reading-range></span></div>' +
+    jump + sections +
     '<footer class="cd-exam-footer"><div class="cd-navigation"><nav class="cd-parts" aria-label="Parts and questions">' + parts +
     '</nav><div class="cd-part-arrows"><button type="button" class="btn light" data-cd-step="-1" aria-label="Previous part" title="Previous part">' +
     icon('next', 16) + '</button><button type="button" class="btn light" data-cd-step="1" aria-label="Next part" title="Next part">' +
@@ -1773,15 +1864,24 @@ function openCdReading(assignment, result, mode = 'practice') {
       submitButton('Submit assignment') + '</div>') + '</footer>' + palette + '</' + tag + '>', true);
   modal.classList.add('cd-exam');
   const form = modal.querySelector('.cd-test');
+  modal.querySelector('.headline').remove();
+  form.querySelector('.cd-exam-title').id = 'modal-title';
   const panels = [...form.querySelectorAll('.cd-part')];
   const partLinks = [...form.querySelectorAll('[data-cd-part]')];
   const numberButtons = [...form.querySelectorAll('[data-cd-number]')];
   const steps = [...form.querySelectorAll('[data-cd-step]')];
   const hideHighlight = bindReadingHighlights(form);
+  const settings = form.querySelector('.cd-settings');
+  settings.querySelector('[data-clear-highlight]').addEventListener('click', () => settings.open = false);
   let activePart = 0;
   function select(part) {
     if (part < 0 || part >= panels.length) return;
     activePart = part;
+    form.querySelector('[data-active-reading-part]').textContent = 'Part ' + (part + 1);
+    const numbers = partNumbers[part];
+    form.querySelector('[data-reading-range]').textContent = numbers.length === 1
+      ? 'Read the passage and answer question ' + numbers[0] + '.'
+      : 'Read the passage and answer questions ' + numbers[0] + '–' + numbers.at(-1) + '.';
     hideHighlight();
     window.getSelection().removeAllRanges();
     panels.forEach((panel, index) => { panel.hidden = index !== part; });
@@ -1813,7 +1913,8 @@ function openCdReading(assignment, result, mode = 'practice') {
   }
   for (const button of numberButtons) button.onclick = () => {
     const number = button.dataset.cdNumber;
-    jumpTo(panels[activePart].querySelector('[data-question="' + number + '"]'));
+    const target = panels[activePart].querySelector('[data-question="' + number + '"]');
+    if (target) jumpTo(target.matches('.cd-inline-answer') ? target.querySelector('input') : target);
     setCurrent(number);
   };
   form.addEventListener('focusin', event => {

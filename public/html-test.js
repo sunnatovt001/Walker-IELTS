@@ -56,7 +56,7 @@ function scriptKey(script) {
   return null;
 }
 
-function textLines(root) {
+function textLines(root, numberBlanks = false) {
   const pieces = [];
   function walk(node) {
     if (node.nodeType === 3) { pieces.push(node.textContent.replace(/\s+/g, ' ')); return; }
@@ -67,13 +67,63 @@ function textLines(root) {
     if (tag === 'li' && node.parentElement?.localName === 'ol') {
       pieces.push((node.dataset.importNumber || node.value || 1) + '. ');
     }
-    if (tag === 'input' && !['radio', 'checkbox'].includes(node.type) || tag === 'textarea') pieces.push(' ____ ');
+    if (tag === 'input' && !['radio', 'checkbox'].includes(node.type) || tag === 'textarea') {
+      const number = numberBlanks ? questionNumber(node) : null;
+      pieces.push(number ? ' [' + number + '] ____ ' : ' ____ ');
+    }
     else for (const child of node.childNodes) walk(child);
     if (block) pieces.push('\n');
     else if (tag === 'td' || tag === 'th' || tag === 'option') pieces.push(' ');
   }
   walk(root);
   return pieces.join('').split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+
+// Standard, non-CDI HTML can use printed "Reading Passage 1" and
+// "Questions 1–13" headings. Do not guess missing or overlapping ranges.
+function standardReadingSections(lines, count) {
+  const passage = /^(?:reading\s+)?passage\s+([123])(?:\s*[:.\-–—]\s*(.*))?$/i;
+  const questions = /^Questions?\s+(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?\s*[:.]?$/i;
+  const marks = lines.flatMap((line, i) => {
+    const match = passage.exec(line);
+    return match ? [{ i, number: Number(match[1]), title: match[2] }] : [];
+  });
+  if (!marks.length || !marks.every((mark, i) => mark.number === i + 1)) return null;
+  const sections = [];
+  let expected = 1;
+  for (const [index, mark] of marks.entries()) {
+    const material = lines.slice(mark.i + 1, marks[index + 1]?.i);
+    const ranges = material.flatMap((line, i) => {
+      const match = questions.exec(line);
+      return match ? [{ i, first: Number(match[1]), last: Number(match[2] || match[1]) }] : [];
+    });
+    if (!ranges.length || ranges.length > 15) return null;
+    const paragraphs = material.slice(0, ranges[0].i);
+    const possibleTitle = paragraphs[0] || '';
+    const title = mark.title || (paragraphs.length > 1 && possibleTitle.length <= 115 && !/[.!?]$/.test(possibleTitle)
+      ? paragraphs.shift() : 'Reading Passage ' + mark.number);
+    if (!paragraphs.length || title.length > 180) return null;
+    const groups = [];
+    for (const [position, range] of ranges.entries()) {
+      if (range.first !== expected || range.last < range.first || range.last > 40) return null;
+      const text = material.slice(range.i, ranges[position + 1]?.i).join('\n');
+      if (!text.trim() || text.length > 18000) return null;
+      let choices = [];
+      if (/^TRUE\b/im.test(text) && /^FALSE\b/im.test(text)) choices = ['TRUE', 'FALSE', 'NOT GIVEN'];
+      else if (/^YES\b/im.test(text) && /^NO\b/im.test(text)) choices = ['YES', 'NO', 'NOT GIVEN'];
+      else {
+        const letters = /\bA\s*[-–—]\s*([B-K])\b/.exec(text);
+        if (letters) choices = 'ABCDEFGHIJK'.slice(0, letters[1].charCodeAt(0) - 64).split('');
+        else if (/\bA,\s*B,?\s*C(?:,?\s+or)?\s*,?\s*D\b/i.test(text)) choices = ['A', 'B', 'C', 'D'];
+      }
+      const numbers = Array.from({ length: range.last - range.first + 1 }, (_, n) => range.first + n);
+      groups.push({ text, numbers, choices, unordered: /choose\s+(?:TWO|THREE|FOUR)\s+letters/i.test(text) && numbers.length > 1 });
+      expected = range.last + 1;
+    }
+    sections.push({ title, passage: paragraphs.join('\n\n'), groups });
+  }
+  if (count > expected - 1) return null;
+  return { sections, count: expected - 1 };
 }
 
 // Standalone CDI exports hold their passages, numbered groups, and answer key in
@@ -200,5 +250,9 @@ export function parseHtmlTest(source) {
   }
   const prompt = lines.join('\n').trim();
   if (!prompt || prompt.length > 40000) throw new Error('Upload HTML with readable test content of up to 40,000 characters.');
-  return { title, prompt, keys: Array.from({ length: count }, (_, i) => candidates.get(i + 1) || '') };
+  const structuredLines = textLines(root, true);
+  const answerHeading = structuredLines.findIndex(line => keyHeading.test(line));
+  const structured = standardReadingSections(answerHeading < 0 ? structuredLines : structuredLines.slice(0, answerHeading), count);
+  return { title, prompt, keys: Array.from({ length: structured?.count ?? count }, (_, i) => candidates.get(i + 1) || ''),
+    ...(structured ? { sections: structured.sections } : {}) };
 }

@@ -1098,3 +1098,70 @@ dialog.cd-exam{
   .account-monogram { width: 44px; height: 54px; font-size: 18px; }
 }
 .cd-source-diagram { display: block; max-width: 100%; height: auto; margin: 12px auto; }
+
+/* Walker IELTS: the student Reading exam uses one consistent CDI layout. */
+dialog.cd-exam{--cd-red:#b91426;--cd-ink:#18191b;--cd-line:#d4d5d8;background:#fff;color:var(--cd-ink);font-family:Arial,Helvetica,sans-serif}
+.cd-exam .cd-test-bar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;min-height:54px;padding:8px clamp(12px,2vw,28px);background:var(--cd-red);color:#fff;z-index:3;flex:none}
+.cd-exam-brand,.cd-header-actions{display:flex;align-items:center;gap:12px;min-width:0}
+.cd-exam-brand strong{font-size:clamp(15px,1.5vw,22px);white-space:nowrap}
+.cd-exam .cd-exam-title{font-size:12px;line-height:1.35;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;font-weight:600}
+.cd-exam .cd-header-actions{grid-column:3;justify-content:flex-end}
+.cd-exam .cd-header-actions .modal-close,.cd-exam .cd-timer .btn,.cd-settings>summary{min-height:34px;padding:6px 9px;border:1px solid #ffffff70;border-radius:4px;background:transparent;color:#fff;font-family:inherit;font-size:13px;box-shadow:none}
+.cd-exam .cd-header-actions .modal-close{display:grid;place-items:center}
+.cd-exam .cd-header-actions :is(button,summary):focus-visible,.cd-exam .cd-timer button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.cd-exam .cd-timer{display:flex;justify-content:center;align-items:center;flex-wrap:nowrap;gap:8px;margin:0;padding:0;background:none;color:inherit}
+.cd-exam .cd-time{display:flex;align-items:baseline;gap:5px}
+.cd-exam .cd-time strong{font-size:clamp(18px,2vw,25px);margin:0;white-space:nowrap}
+.cd-exam .cd-time span{font-size:12px;color:inherit;white-space:nowrap}
+.cd-exam .cd-settings{position:relative;display:block;margin:0;padding:0;background:none;border:0}
+.cd-exam .cd-settings summary{display:grid;place-items:center;cursor:pointer;list-style:none;font-weight:700}
+.cd-settings summary::-webkit-details-marker{display:none}
+.cd-exam .cd-settings .cd-utility{position:absolute;inset:calc(100% + 10px) 0 auto auto;width:max-content;max-width:min(280px,calc(100vw - 56px));padding:12px;border:1px solid var(--cd-line);border-radius:5px;background:#fff;color:var(--cd-ink);box-shadow:0 4px 14px #16161618;justify-content:flex-end}
+.cd-exam .cd-reading-status{flex:none;text-align:center;background:#fff3f3;color:#712031;padding:8px 10px;font-size:13px}
+.cd-exam .cd-reading-status:empty{display:none}
+.cd-exam .cd-part-strip{display:flex;align-items:center;gap:14px;padding:10px clamp(12px,2vw,28px);background:#f1f1f2;border-bottom:1px solid var(--cd-line);font-size:14px}
+.cd-exam .cd-part-strip strong{white-space:nowrap}
+.cd-exam .cd-test:is(.cd-timer-idle,.cd-timer-paused){justify-content:flex-start}
+.cd-exam :is(.cd-timer-idle,.cd-timer-paused) .cd-part-strip{display:none}
+.cd-exam .cd-part{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:0;gap:0;background:#fff}
+.cd-exam :is(.cd-passage,.cd-questions){border:0;border-radius:0;padding:clamp(14px,2vw,32px);background:#fff;color:var(--cd-ink);scrollbar-color:#aaa #f2f2f2}
+.cd-exam .cd-questions{border-inline-start:1px solid var(--cd-line)}
+.cd-exam .cd-passage-number{margin:0 0 14px;font-size:15px;font-weight:700}
+.cd-exam .cd-passage h3{font-size:clamp(21px,2vw,27px);line-height:1.2;margin:0 0 12px}
+.cd-exam .cd-passage-copy{white-space:normal;font-size:16px;line-height:1.57}
+.cd-exam .cd-passage-copy p{margin:0 0 1.1em}
+.cd-exam .cd-passage-copy p:last-child{margin-bottom:0}
+.cd-exam .cd-large .cd-passage-copy,.cd-exam .cd-large .cd-inline-group{font-size:19px}
+.cd-exam .cd-question-heading,.cd-exam .cd-flow-title{font-size:clamp(16px,1.55vw,22px);line-height:1.28;margin:0 0 9px}
+.cd-inline-group{font-size:16px;line-height:1.55}
+.cd-inline-instructions{margin:0 0 18px}
+.cd-inline-instructions p{margin:0 0 .25em}
+.cd-inline-copy>div{margin:0 0 .55em}
+.cd-inline-answer{display:inline-flex;vertical-align:middle;align-items:center;gap:.32em;max-width:calc(100% - .5rem);margin:.15em .2em;white-space:nowrap;font-weight:700}
+.cd-inline-answer input{width:clamp(88px,10vw,155px);max-width:100%;min-width:0;height:2.1em;font:inherit;font-weight:400;color:var(--cd-ink);border:1px solid #8c8e91;border-radius:4px;background:white;padding:4px .45em}
+.cd-inline-answer input:focus{outline:2px solid var(--cd-red);outline-offset:-1px;border-color:var(--cd-red)}
+.cd-flow{display:grid;gap:25px;margin:16px 0 0}
+.cd-flow-step{position:relative;text-align:center;border:1px solid #8a8b90;padding:12px 10px;overflow-wrap:anywhere}
+.cd-flow-step:not(:last-child)::after{content:"↓";position:absolute;top:100%;inset-inline:0;line-height:24px;font-weight:700;font-size:20px}
+.cd-exam-footer{border-color:var(--cd-line);background:#f7f7f8}
+.cd-exam .cd-part-link,.cd-exam .cd-number{border:1px solid #c7c7cb;border-radius:4px;color:var(--cd-ink);background:#fff}
+.cd-exam .cd-part-link[aria-pressed=true],.cd-exam .cd-submit [type=submit]{background:var(--cd-red);color:#fff;border-color:var(--cd-red);border-radius:4px}
+.cd-exam .cd-number[aria-current]{outline:2px solid var(--cd-red)}
+.cd-exam .cd-number.cd-answered{background:#eaf2eb;border-color:#6b9373}
+.cd-exam .cd-progress{color:#535459}
+.cd-exam .cd-question-row:focus-visible{outline-color:var(--cd-red)}
+@media(max-width:700px){
+  .cd-exam .cd-test-bar{gap:7px;padding:7px 10px}
+  .cd-exam-brand{display:block}
+  .cd-exam .cd-exam-title{font-size:10px}
+  .cd-exam .cd-header-actions{gap:5px}
+  .cd-exam .cd-time span{display:none}
+  .cd-exam .cd-timer{flex-direction:column;gap:2px}
+  .cd-exam .cd-timer [data-reading-pause]{min-height:27px;padding:3px 5px;font-size:11px}
+  .cd-exam .cd-part{padding:0}
+  .cd-exam .cd-questions{margin:0;border:0;border-top:1px solid var(--cd-line)}
+  .cd-exam .cd-jump{display:flex;gap:7px;border-bottom:1px solid var(--cd-line);padding:4px 10px}
+  .cd-exam .cd-inline-answer input{width:clamp(86px,28vw,130px)}
+  .cd-exam .cd-part-strip{font-size:12px;padding:8px 10px;gap:9px}
+}
+.cd-exam .cd-test:is(.cd-timer-idle,.cd-timer-paused) .cd-settings,[data-pdf-reading-test] [hidden],label[hidden]:has([data-pdf-reading-test]){display:none}

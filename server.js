@@ -224,6 +224,7 @@ const publicFiles = {
   '/login-desk.webp': ['login-desk.webp', 'image/webp'],
   '/html-test.js': ['html-test.js', 'text/javascript; charset=utf-8'],
   '/reading-pdf.js': ['reading-pdf.js', 'text/javascript; charset=utf-8'],
+  '/reading-layout.js': ['reading-layout.js', 'text/javascript; charset=utf-8'],
   '/vendor/pdfjs.mjs': ['vendor/pdfjs.mjs', 'text/javascript; charset=utf-8'],
   '/vendor/LICENSE_PDFJS.txt': ['vendor/LICENSE_PDFJS.txt', 'text/plain; charset=utf-8'],
   '/teacher-desk.webp': ['teacher-desk.webp', 'image/webp'],
