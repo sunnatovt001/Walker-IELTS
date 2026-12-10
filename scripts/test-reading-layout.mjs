@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inlineReadingGroup, passageParagraphs } from '../public/reading-layout.js';
+import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers } from '../public/reading-layout.js';
 import { readCdPrompt, validatedReading } from '../reading.js';
 
 test('legacy and HTML numbering produce one inline field per question across a flowchart', () => {
@@ -33,4 +33,9 @@ test('paragraph boundaries survive HTML and PDF imports; one-part practice is va
   const sections = [{ title: 'River habitats', passage: 'First paragraph.\n\nSecond paragraph.',
     groups: [{ text: 'Question 1\nRiver fish: [1] ____.', numbers: [1], choices: [], unordered: false }] }];
   assert.deepEqual(readCdPrompt(validatedReading(sections, ['salmon'])), sections);
+});
+
+test('separate answer controls do not repeat bracketed placeholders in instructions', () => {
+  assert.equal(withoutAnswerMarkers('Choose from A–H.\n[5] ____ [6] ____ [7] ____', [5, 6, 7]).trim(), 'Choose from A–H.');
+  assert.equal(withoutAnswerMarkers('Reference [5] applies to the result.', [5]), 'Reference [5] applies to the result.');
 });

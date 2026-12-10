@@ -1,5 +1,5 @@
 import { openCatalogAdmin } from './catalog-admin.js';
-import { inlineReadingGroup, passageParagraphs } from './reading-layout.js';
+import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers } from './reading-layout.js';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -1728,7 +1728,10 @@ function renderCdGroup(group, offset, checks) {
       next = index + 1;
     }
   }
-  const prompt = (text, className) => text.trim() ? '<div class="' + className + '">' + esc(text.trim()) + '</div>' : '';
+  const prompt = (text, className) => {
+    const copy = withoutAnswerMarkers(text, group.numbers).trimEnd().trimStart();
+    return copy ? '<div class="' + className + '">' + esc(copy) + '</div>' : '';
+  };
   const rows = matches.map(({ match, number, index }, i) => {
     const body = group.text.slice(match.index + match[0].length, matches[i + 1]?.match.index);
     return '<div class="cd-question-row" tabindex="-1" data-question="' + number + '"><span class="cd-question-number">' + number + '</span><div>' +

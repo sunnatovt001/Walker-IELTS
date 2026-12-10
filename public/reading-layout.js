@@ -7,6 +7,11 @@ export function passageParagraphs(passage) {
   return passage.trim().split(/(?:\r\n?|\n)[ \t]*/u).map(line => line.trim()).filter(Boolean);
 }
 
+export function withoutAnswerMarkers(text, numbers) {
+  return text.replace(blank, (match, square, round, bare) =>
+    numbers.includes(Number(square || round || bare)) ? '' : match);
+}
+
 export function inlineReadingGroup(group) {
   if (group.unordered || group.choices.length) return null;
   const text = group.text.replace(/\r\n?/g, '\n').trim();
