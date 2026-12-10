@@ -56,6 +56,110 @@ export function listeningSections(assignment) {
   return [{ title: 'All questions', start: 0, end: count, prompt }];
 }
 
+function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
+  const find = selector => pane.querySelector(selector);
+  const previous = find('[data-pdf-previous]');
+  const next = find('[data-pdf-next]');
+  const status = find('[data-pdf-status]');
+  const pageText = find('[data-pdf-text]');
+  const viewport = find('[data-pdf-viewport]');
+  const anchors = new Map();
+  let task, doc, draw, closed = false, request = 0, pageNumber = 1;
+  let chosen = initiallySelected, manual = false;
+
+  function updateControls() {
+    previous.disabled = !doc || pageNumber <= 1;
+    next.disabled = !doc || pageNumber >= doc.numPages;
+  }
+
+  async function showPage(number) {
+    if (closed || !doc) return;
+    const revision = ++request;
+    pageNumber = Math.max(1, Math.min(number, doc.numPages));
+    const target = pageNumber;
+    draw?.cancel();
+    viewport.setAttribute('aria-busy', 'true');
+    status.textContent = 'Loading page ' + target + ' of ' + doc.numPages + '…';
+    updateControls();
+    try {
+      const page = await doc.getPage(target);
+      if (closed || revision !== request) return;
+      const base = page.getViewport({ scale: 1 });
+      const view = page.getViewport({ scale: Math.min(2.8, 1450 / base.width, 2300 / base.height) });
+      const canvas = pane.ownerDocument.createElement('canvas');
+      canvas.width = Math.ceil(view.width);
+      canvas.height = Math.ceil(view.height);
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Question PDF, page ' + target);
+      draw = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: view });
+      await draw.promise;
+      if (closed || revision !== request) return;
+      viewport.replaceChildren(canvas);
+      viewport.scrollTop = 0;
+      status.textContent = 'Page ' + target + ' of ' + doc.numPages;
+      pageText.textContent = '';
+      void page.getTextContent().then(({ items }) => {
+        if (!closed && revision === request) pageText.textContent = items.map(item => item.str ?? '').join(' ');
+      }).catch(() => {});
+    } catch {
+      if (closed || revision !== request) return;
+      viewport.replaceChildren();
+      pageText.textContent = '';
+      status.textContent = 'This page could not be displayed. Use Open PDF to read it.';
+    } finally {
+      if (!closed && revision === request) {
+        viewport.removeAttribute('aria-busy');
+        ready();
+      }
+    }
+  }
+
+  previous.onclick = () => { manual = true; void showPage(pageNumber - 1); };
+  next.onclick = () => { manual = true; void showPage(pageNumber + 1); };
+  void (async () => {
+    try {
+      const { getDocument } = await import('./vendor/pdfjs.mjs');
+      if (closed) return;
+      task = getDocument({ url: pdfUrl, isEvalSupported: false, useSystemFonts: true, verbosity: 0 });
+      doc = await task.promise;
+      if (closed) return;
+      await showPage(1);
+      // Only jump on explicit printed headings; scanned PDFs remain fully browsable.
+      for (let n = 1; n <= Math.min(doc.numPages, 40) && !closed; n++) {
+        const page = await doc.getPage(n);
+        if (closed) break;
+        const { items } = await page.getTextContent();
+        const text = items.map(item => (item.str ?? '') + (item.hasEOL ? '\n' : ' ')).join('');
+        for (const match of text.matchAll(/(?:^|\n)\s*(?:listening\s+)?(?:part|section|passage)\s*([1-4])\b/gi)) {
+          const section = Number(match[1]);
+          if (!anchors.has(section)) anchors.set(section, n);
+        }
+        if (!manual && anchors.has(chosen) && pageNumber !== anchors.get(chosen)) void showPage(anchors.get(chosen));
+      }
+    } catch {
+      if (!closed && !doc) {
+        viewport.removeAttribute('aria-busy');
+        status.textContent = 'The question PDF did not load. Use Open PDF to read it.';
+        ready();
+      }
+    }
+  })();
+  return {
+    part(number) {
+      if (!number || chosen === number) return;
+      chosen = number;
+      manual = false;
+      if (anchors.has(number) && pageNumber !== anchors.get(number)) void showPage(anchors.get(number));
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      draw?.cancel();
+      void task?.destroy().catch(() => {});
+    }
+  };
+}
+
 export function openListeningExam(assignment, {
   mode,
   section: selectedPart = null,
@@ -80,7 +184,15 @@ export function openListeningExam(assignment, {
   const endpoint = 'assignments/' + assignment.id;
   const audio = assignment.hasAudio ? '<audio data-listening-audio preload="metadata" src="/api/' + endpoint +
     '/audio"' + (mode === 'practice' ? ' controls' : '') + '></audio>' : '';
-  const pdf = assignment.hasPdf ? '<a href="/api/' + endpoint + '/pdf" target="_blank" rel="noopener">Open question PDF ↗</a>' : '';
+  const pdfUrl = '/api/' + endpoint + '/pdf';
+  const pdf = assignment.hasPdf ? '<section class="listening-pdf" aria-label="Question paper" data-listening-pdf>' +
+    '<div class="listening-pdf-toolbar"><strong>Question paper</strong><div class="listening-pdf-pages">' +
+    '<button type="button" class="btn light" data-pdf-previous disabled aria-label="Previous PDF page">‹</button>' +
+    '<span data-pdf-status role="status">Loading question PDF…</span>' +
+    '<button type="button" class="btn light" data-pdf-next disabled aria-label="Next PDF page">›</button>' +
+    '</div><a href="' + pdfUrl + '" target="_blank" rel="noopener">Open PDF ↗</a></div>' +
+    '<div class="listening-pdf-viewport" data-pdf-viewport aria-busy="true"></div>' +
+    '<p class="listening-pdf-text" data-pdf-text></p></section>' : '';
   const fields = part => Array.from({ length: part.end - part.start }, (_, index) => {
     const question = part.start + index + 1;
     return '<label class="listening-answer"><span aria-hidden="true">' + question +
@@ -95,16 +207,18 @@ export function openListeningExam(assignment, {
     '<button type="button" class="btn accent" data-listening-start>Start ' + mode + '</button>' +
     '<button type="button" class="btn light" data-listening-play hidden>Play exam audio</button></div>' +
     '<div class="listening-running" data-listening-running hidden><div class="listening-materials">' +
-    (mode === 'practice' ? audio : '<p data-listening-audio-status></p>' + audio) + pdf +
+    (mode === 'practice' ? audio : '<p data-listening-audio-status></p>' + audio) +
     (selected && assignment.hasAudio ? '<p class="help">This assignment has one recording. Use the player to find the audio for this part.</p>' : '') +
     '</div><nav class="listening-section-nav" aria-label="' + name + ' parts">' + visibleSections.map((part, i) =>
       '<button type="button" class="btn light" data-listening-part="' + i + '">' + esc(part.title) + '</button>').join('') +
-    '</nav><div class="listening-parts">' + visibleSections.map((part, i) => '<section data-listening-section="' + i +
+    '</nav><div class="listening-workspace' + (pdf ? ' has-question-pdf' : '') + '">' + pdf +
+    '<div class="listening-parts">' + visibleSections.map((part, i) => '<section data-listening-section="' + i +
       '" aria-label="' + esc(part.title) + '"' + (i ? ' hidden' : '') + '><h3>' + esc(part.title) +
       ' <small>Questions ' + (part.start + 1 === part.end ? part.end : (part.start + 1) + '–' + part.end) + '</small></h3>' +
-      (part.prompt ? '<div class="listening-prompt">' + esc(part.prompt) + '</div>' : '<p class="help">Use the question material provided with this assignment.</p>') +
+      (pdf ? '' : part.prompt ? '<div class="listening-prompt">' + esc(part.prompt) + '</div>'
+        : '<p class="help">Use the question material provided with this assignment.</p>') +
       '<div class="listening-answers">' + fields(part) + '</div></section>').join('') +
-    '</div></div><div class="listening-exam-footer"><p data-listening-progress></p><p class="error" role="alert"></p>' +
+    '</div></div></div><div class="listening-exam-footer"><p data-listening-progress></p><p class="error" role="alert"></p>' +
     '<button class="btn accent" type="submit" data-listening-submit hidden>' +
       (mode === 'mock' ? 'Submit mock' : 'Finish practice') + '</button></div></form>';
   openModal(assignment.title, content, true);
@@ -128,6 +242,7 @@ export function openListeningExam(assignment, {
   const draftKey = mode === 'practice' && Number.isInteger(Number(userId)) && Number(userId) > 0
     ? 'walker-listening-practice:v1:' + [name, userId, assignment.id, selected?.start ?? 0, selected?.end ?? count].join(':') : null;
   let activePart = 0;
+  let questionPdf, pdfReady = !pdf;
   let state = 'ready';
   let busy = mode === 'mock';
   let deadline;
@@ -143,6 +258,7 @@ export function openListeningExam(assignment, {
   let expiredAutosubmit = false;
   let finishRetry = false;
   const active = () => modal.open && form.isConnected;
+  const printedPart = () => Number(/^(?:Part|Passage) ([1-4])$/.exec(visibleSections[activePart].title)?.[1] || 0);
   const allFields = all('[data-listening-input]');
   const answerValues = () => {
     const value = Array(count).fill('');
@@ -191,6 +307,9 @@ export function openListeningExam(assignment, {
     activePart = index;
     for (const [i, tab] of all('[data-listening-part]').entries()) tab.setAttribute('aria-pressed', String(i === activePart));
     for (const [i, part] of all('[data-listening-section]').entries()) part.hidden = i !== activePart;
+    questionPdf?.part(printedPart());
+    const partsPane = q('.listening-parts');
+    if (partsPane) partsPane.scrollTop = 0;
   }
   all('[data-listening-part]').forEach((button, index) => { button.onclick = () => selectPart(index); });
   selectPart(0);
@@ -206,7 +325,9 @@ export function openListeningExam(assignment, {
     const display = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     if (clock.textContent !== display) clock.textContent = display;
     start.hidden = state !== 'ready';
-    start.disabled = busy;
+    start.disabled = busy || !pdfReady;
+    const startLabel = pdfReady ? 'Start ' + mode : 'Loading question PDF…';
+    if (start.textContent !== startLabel) start.textContent = startLabel;
     pause.hidden = mode !== 'practice' || !['running', 'paused'].includes(state);
     pause.disabled = busy;
     pause.textContent = state === 'paused' ? 'Resume timer' : 'Pause timer';
@@ -331,7 +452,7 @@ export function openListeningExam(assignment, {
   }
 
   start.onclick = async () => {
-    if (busy || state !== 'ready') return;
+    if (busy || !pdfReady || state !== 'ready') return;
     busy = true;
     alert.textContent = '';
     render();
@@ -403,10 +524,13 @@ export function openListeningExam(assignment, {
   function cleanup() {
     clearInterval(interval);
     transport?.pause();
+    questionPdf?.close();
   }
   interval = setInterval(() => active() ? render() : cleanup(), 250);
   modal.addEventListener('close', cleanup, { once: true });
   restorePractice();
+  if (pdf) questionPdf = attachQuestionPdf(q('[data-listening-pdf]'), pdfUrl,
+    printedPart(), () => { pdfReady = true; render(); });
   render();
   if (mode === 'mock') {
     void (async () => {
