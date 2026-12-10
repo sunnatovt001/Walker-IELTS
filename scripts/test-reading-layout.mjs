@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers } from '../public/reading-layout.js';
+import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers, readingRowOptions } from '../public/reading-layout.js';
 import { readCdPrompt, validatedReading } from '../reading.js';
 
 test('legacy and HTML numbering produce one inline field per question across a flowchart', () => {
@@ -21,11 +21,22 @@ test('legacy and HTML numbering produce one inline field per question across a f
 test('question types without a complete, uniquely ordered blank set remain normal rows', () => {
   const group = { text: 'Questions 1–2\nIn [1] ____ inside [2] ____.', numbers: [1, 2], choices: [] };
   assert.equal(inlineReadingGroup(group).rows.length, 1);
-  assert.equal(inlineReadingGroup({ ...group, choices: ['A', 'B'] }), null);
+  assert.equal(inlineReadingGroup({ ...group, choices: ['A', 'B'] }).rows.length, 1);
+  assert.equal(inlineReadingGroup({ ...group, choices: ['TRUE', 'FALSE', 'NOT GIVEN'] }), null);
   assert.equal(inlineReadingGroup({ ...group, unordered: true }), null);
   assert.equal(inlineReadingGroup({ ...group, text: '[2] ____ then [1] ____' }), null);
   assert.equal(inlineReadingGroup({ ...group, text: '[1] ____ [1] ____ [2] ____' }), null);
   assert.equal(inlineReadingGroup({ ...group, text: 'Ordinary [1] citation. [2] ____' }), null);
+});
+
+test('multiple-choice options keep labels and complete text beside each question', () => {
+  const body = 'What was discovered?\nA. An old manuscript\nB. A reading room\nC. An empty shelf\nD. A new building';
+  assert.deepEqual(readingRowOptions(body, ['A','B','C','D']), {
+    prompt: 'What was discovered?',
+    options: [{value:'A',text:'An old manuscript'}, {value:'B',text:'A reading room'},
+      {value:'C',text:'An empty shelf'}, {value:'D',text:'A new building'}]
+  });
+  assert.equal(readingRowOptions(body, ['A','B','D','C']), null);
 });
 
 test('paragraph boundaries survive HTML and PDF imports; one-part practice is valid', () => {

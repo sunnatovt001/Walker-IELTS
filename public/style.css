@@ -1179,3 +1179,15 @@ dialog.cd-exam{--cd-red:#b91426;--cd-ink:#18191b;--cd-line:#d4d5d8;background:#f
 .exam-mode-mock{border-top:3px solid #b91426}
 .exam-mode-mock button{background:#b91426;border-color:#b91426;color:#fff}
 @media(max-width:560px){.exam-mode-grid{grid-template-columns:1fr}.exam-mode-card{padding:13px}}
+
+/* Reading question-types stay visually close to their original text. */
+.cd-inline-answer select{width:auto;min-width:76px;min-height:2.1em;padding:3px 18px 3px 6px;border:1px solid #8c8e91;border-radius:4px;color:var(--cd-ink);background-color:#fff;font:inherit;font-weight:400}
+.cd-inline-answer select:focus{outline:2px solid var(--cd-red);outline-offset:-1px;border-color:var(--cd-red)}
+.cd-exam .cd-choice-set{gap:7px}
+.cd-exam .cd-choice-set label{min-height:33px;padding:6px 9px;font-size:13px;border-radius:4px;background:#fff;border-color:#c9c9cc;color:#222}
+.cd-exam .cd-choice-set label:has(input:checked){background:#fff4f5;border-color:var(--cd-red);color:#801322}
+.cd-exam .cd-choice-set input{accent-color:var(--cd-red)}
+.cd-exam .cd-long-options{display:grid;gap:6px}
+.cd-exam .cd-long-options label{display:grid;grid-template-columns:auto 1.15rem minmax(0,1fr);align-items:start;gap:6px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.cd-option-letter{font-weight:700}
+.cd-inline-copy{max-width:78ch}

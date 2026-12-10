@@ -1,5 +1,5 @@
 import { openCatalogAdmin } from './catalog-admin.js';
-import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers } from './reading-layout.js';
+import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers, readingRowOptions } from './reading-layout.js';
 import { bindReadingPractice } from './reading-practice.js';
 import { listeningSections, openListeningExam } from './listening-exam.js';
 
@@ -1737,9 +1737,12 @@ function confirmAnswers(answers) {
     ' questions. Your answers and score will be final. Submit this attempt?');
 }
 
-function cdAnswerControl(group, number, field) {
+function cdAnswerControl(group, number, field, options) {
   const name = 'cd-answer-' + field;
   const label = 'Answer ' + number;
+  if (options) return '<fieldset class="cd-choice-set cd-long-options" aria-label="' + label + '">' +
+    options.map(option => '<label><input type="radio" name="' + name + '" value="' + esc(option.value) +
+      '"><span class="cd-option-letter">' + esc(option.value) + '</span><span>' + esc(option.text) + '</span></label>').join('') + '</fieldset>';
   if (group.choices.includes('NOT GIVEN')) {
     return '<fieldset class="cd-choice-set" aria-label="' + label + '">' + group.choices.map(choice =>
       '<label><input type="radio" name="' + name + '" value="' + esc(choice) + '"><span>' +
@@ -1761,16 +1764,20 @@ function cdAnswerReview(check) {
 }
 
 function renderCdGroup(group, offset, checks) {
-  const answer = (number, index) => checks
+  const answer = (number, index, options) => checks
     ? cdAnswerReview(checks.get(number))
-    : cdAnswerControl(group, number, offset + index);
+    : cdAnswerControl(group, number, offset + index, options);
   const layout = !checks && inlineReadingGroup(group);
   if (layout) {
+    const inline = part => {
+      const attrs = ' name="cd-answer-' + (offset + part.index) + '" aria-label="Answer ' + part.number + '"';
+      return '<label class="cd-inline-answer" data-question="' + part.number + '"><span aria-hidden="true">' +
+        part.number + '</span>' + (group.choices.length ? '<select' + attrs + '><option value="">Select</option>' +
+          group.choices.map(choice => '<option>' + esc(choice) + '</option>').join('') + '</select>' :
+          '<input' + attrs + ' maxlength="500" autocomplete="off">') + '</label>';
+    };
     const lines = layout.rows.map(row => row.map(line => line.map(part => typeof part === 'string'
-      ? esc(part)
-      : '<label class="cd-inline-answer" data-question="' + part.number + '"><span aria-hidden="true">' +
-        part.number + '</span><input name="cd-answer-' + (offset + part.index) + '" aria-label="Answer ' +
-        part.number + '" maxlength="500" autocomplete="off"></label>').join('')).join(layout.flow ? ' ' : '<br>'));
+      ? esc(part) : inline(part)).join('')).join(layout.flow ? ' ' : '<br>'));
     const rows = layout.flow
       ? '<div class="cd-flow">' + lines.map(line => '<div class="cd-flow-step">' + line + '</div>').join('') + '</div>'
       : '<div class="cd-inline-copy">' + lines.map(line => '<div>' + line + '</div>').join('') + '</div>';
@@ -1799,9 +1806,10 @@ function renderCdGroup(group, offset, checks) {
   };
   const rows = matches.map(({ match, number, index }, i) => {
     const body = group.text.slice(match.index + match[0].length, matches[i + 1]?.match.index);
+    const multiple = !checks && !match[1] && readingRowOptions(body, group.choices);
     return '<div class="cd-question-row" tabindex="-1" data-question="' + number + '"><span class="cd-question-number">' + number + '</span><div>' +
-      (match[1] ? '<span class="cd-blank">Blank ' + number + '</span>' : prompt(body, 'cd-question-text')) +
-      answer(number, index) + (match[1] ? prompt(body, 'cd-question-text cd-continuation') : '') + '</div></div>';
+      (match[1] ? '<span class="cd-blank">Blank ' + number + '</span>' : prompt(multiple?.prompt ?? body, 'cd-question-text')) +
+      answer(number, index, multiple?.options) + (match[1] ? prompt(body, 'cd-question-text cd-continuation') : '') + '</div></div>';
   });
   const remaining = group.numbers.flatMap((number, index) => matches.some(item => item.index === index) ? [] :
     ['<div class="cd-question-row" tabindex="-1" data-question="' + number + '"><span class="cd-question-number">' + number + '</span><div>' +
@@ -1985,7 +1993,7 @@ function openCdReading(assignment, result, mode = 'practice', scope = null) {
   for (const button of numberButtons) button.onclick = () => {
     const number = button.dataset.cdNumber;
     const target = panels[activePart].querySelector('[data-question="' + number + '"]');
-    if (target) jumpTo(target.matches('.cd-inline-answer') ? target.querySelector('input') : target);
+    if (target) jumpTo(target.matches('.cd-inline-answer') ? target.querySelector('input,select') : target);
     setCurrent(number);
   };
   form.addEventListener('focusin', event => {
