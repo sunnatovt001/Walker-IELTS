@@ -1,16 +1,22 @@
 dialog.listening-exam:has(.listening-test) {
   --listening-red:#b91426; --listening-line:#d5d6d9;
-  width:min(1080px,calc(100% - 24px)); max-height:94dvh; overflow:auto; background:#fff;
+  width:100%; height:100dvh; max-width:none; max-height:none;
+  margin:0; border:0; border-radius:0; box-shadow:none; overflow:hidden; background:#fff;
 }
-.listening-exam:has(.listening-test) .modal-inner {padding:0}
+.listening-exam:has(.listening-test) > .modal-inner {
+  display:flex; flex-direction:column; height:100%; min-height:0; padding:0;
+}
 .listening-exam:has(.listening-test) .modal-inner>.headline {
-  position:sticky; top:0; z-index:3; margin:0; padding:9px 16px; background:white;
+  flex:none; margin:0; padding:9px clamp(12px,2vw,28px); background:white;
 }
-.listening-test {display:grid; gap:0}
+.listening-exam .headline h2 {min-width:0; overflow-wrap:anywhere}
+.listening-exam .headline .modal-close {flex:none}
+.listening-test {display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; gap:0}
+.listening-test > :is(.listening-exam-bar,.listening-exam-footer) {flex:none}
 .listening-test [hidden] {display:none!important}
 .listening-exam-bar {
   display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-  align-items:center; gap:10px; padding:12px 16px; background:var(--listening-red); color:#fff;
+  align-items:center; gap:10px; min-height:54px; padding:9px clamp(12px,2vw,28px); background:var(--listening-red); color:#fff;
 }
 .listening-exam-bar>div {display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px}
 .listening-exam-bar>div strong {font-size:17px}
@@ -21,11 +27,14 @@ dialog.listening-exam:has(.listening-test) {
 .listening-exam-bar .btn:focus-visible {outline-color:#fff}
 .listening-timer {grid-column:2; font-size:13px; white-space:nowrap;font-variant-numeric:tabular-nums}
 .listening-timer strong {font-size:22px}
-.listening-attention {display:flex; gap:10px 16px; flex-wrap:wrap; align-items:center; padding:0 16px}
+.listening-attention {display:flex; gap:10px 16px; flex-wrap:wrap; align-items:center; flex:none; max-height:32dvh; overflow:auto; padding:0 clamp(12px,2vw,28px)}
 .listening-attention:has(button:not([hidden])),.listening-attention:has([role=status]:not(:empty)) {padding-block:10px}
 .listening-attention [role=status]:empty,.listening-test [role=alert]:empty,.listening-materials:empty {display:none}
 .listening-attention [role=status] {color:#4a5361; font-size:13px}
-.listening-running {min-width:0; display:block}
+.listening-running {min-width:0; min-height:0; flex:1; display:flex; flex-direction:column; overflow:hidden}
+.listening-running > :is(.listening-materials,.listening-section-nav) {flex:none}
+.listening-parts {flex:1; min-height:0; overflow:auto; overscroll-behavior:contain}
+.listening-parts > section {width:min(100%,1000px); margin-inline:auto}
 .listening-materials,.listening-section-nav,.listening-parts {padding:12px 16px}
 .listening-materials {display:grid; gap:9px}
 .listening-materials audio[controls] {width:min(100%,580px)}
@@ -43,14 +52,17 @@ dialog.listening-exam:has(.listening-test) {
 .listening-answers .listening-answer {display:grid; grid-template-columns:2em minmax(0,1fr); gap:5px; align-items:center}
 .listening-answers .listening-answer span {text-align:center}
 .listening-exam-footer {
-  position:sticky; bottom:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center;
-  justify-content:space-between; gap:6px 12px; padding:10px 16px;
+  display:flex; flex-wrap:wrap; align-items:center;
+  justify-content:space-between; gap:6px 12px; padding:9px clamp(12px,2vw,28px);
   background:#fff; border-top:1px solid var(--listening-line);
 }
 .listening-exam-footer [data-listening-progress] {font-size:13px; color:#4a5361}
-.listening-exam-footer [role=alert] {flex:1; min-width:135px}
+.listening-exam-footer [role=alert] {flex:1 1 180px; min-width:0; overflow-wrap:anywhere}
 @media (max-width:550px) {
   .listening-exam-bar {grid-template-columns:minmax(0,1fr) auto auto; padding:9px 11px; gap:8px}
+  .listening-materials,.listening-section-nav,.listening-parts {padding:8px 11px}
+  .listening-section-nav {gap:5px}
+  .listening-section-nav .btn {min-height:34px; padding:5px 8px}
   .listening-timer span {display:none}
   .listening-answers {grid-template-columns:minmax(0,1fr)}
   .listening-exam-bar .btn {padding:6px; font-size:11px}
