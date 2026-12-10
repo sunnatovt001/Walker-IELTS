@@ -86,3 +86,21 @@ dialog.listening-exam:has(.listening-test) {
   .listening-pdf-toolbar {font-size:12px}
   .listening-pdf-toolbar strong {display:none}
 }
+
+/* A verified scanned paper keeps the original typography and answer positions. */
+.listening-workspace.listening-inline-paper {display:flex}
+.listening-inline-paper .listening-parts {display:none}
+.listening-inline-paper .listening-pdf {width:100%; border:0}
+.listening-inline-paper .listening-pdf-toolbar {padding-inline:clamp(10px,2vw,28px)}
+.listening-inline-paper .listening-pdf-text:empty {display:none}
+.listening-paper-sheet {width:min(100%,814px); margin-inline:auto; position:relative; container-type:inline-size}
+.listening-paper-sheet canvas {width:100%; max-width:none}
+.listening-paper-answer {position:absolute; padding:0 4px; min-width:0; min-height:0; border:1px solid #686d78;
+  border-radius:3px; background:#fff; font:600 2cqw/1.1 Arial,sans-serif; color:#102139; z-index:1}
+.listening-paper-answer:focus {outline:2px solid #205bad; outline-offset:0}
+.listening-paper-choice {position:absolute; display:flex; align-items:center; justify-content:flex-start;
+  border:1px solid transparent; border-radius:3px; cursor:pointer; padding-left:0.35cqw}
+.listening-paper-choice input {width:1.65cqw; height:1.65cqw; margin:0; accent-color:#ab1728; cursor:pointer}
+.listening-paper-choice:has(input:checked) {background:#f5d8db55; border-color:#b91426}
+.listening-paper-choice:focus-within {outline:2px solid #205bad}
+.listening-paper-zoomed .listening-paper-sheet {width:max(100%,760px); max-width:1050px}

@@ -56,7 +56,82 @@ export function listeningSections(assignment) {
   return [{ title: 'All questions', start: 0, end: count, prompt }];
 }
 
-function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
+// Verified placements for the scanned Listening Full question paper. Only geometry
+// is stored here; the original PDF remains the sole source of question content.
+const scannedListeningFull = {
+  sha256: 'e2990c5fb0abd3b8c54a6a6496d62ab6472008f792b4121baffa5312bf573576',
+  starts: [1, 2, 4, 6],
+  partByPage: [1, 2, 2, 3, 3, 4],
+  pages: [
+    [[1,117,350,138],[2,243,401,137],[3,358,458,138],[4,225,510,140],[5,343,539,138],
+     [6,421,568,140],[7,187,598,141],[8,197,655,139],[9,176,685,139],[10,219,715,139]],
+    [[11,278,308,338],[12,402,431,460],[13,525,554,584],[14,648,678,707],[15,772,801,830]],
+    [[16,410,663,112],[17,410,692,112],[18,410,721,112],[19,410,750,112],[20,410,779,112]],
+    [[21,235,264,294],[22,358,388,417],[23,482,511,541],[24,605,635,664],[25,728,757,787],[26,851,881,910]],
+    [[27,414,290,139],[28,535,382,140],[29,503,418,139],[30,298,501,140]],
+    [[31,170,385,140],[32,413,478,141],[33,174,508,139],[34,466,572,139],[35,363,602,139],
+     [36,536,666,140],[37,247,752,140],[38,331,846,140],[39,569,876,138],[40,560,925,139]]
+  ]
+};
+
+async function listeningPaperLayout(doc, allowOverlay) {
+  if (!allowOverlay || doc.numPages !== scannedListeningFull.pages.length || !globalThis.crypto?.subtle) return null;
+  const bytes = await doc.getData();
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  return hash === scannedListeningFull.sha256 ? scannedListeningFull : null;
+}
+
+function renderPaperFields(sheet, rows, page, answers) {
+  const el = (tag, props = {}) => Object.assign(sheet.ownerDocument.createElement(tag), props);
+  const place = (node, x, y, width, height) => {
+    node.style.left = x / 814 * 100 + '%';
+    node.style.top = y / 1150 * 100 + '%';
+    node.style.width = width / 814 * 100 + '%';
+    node.style.height = height / 1150 * 100 + '%';
+  };
+  for (const [number, a, b, c] of rows) {
+    const field = answers.field(number);
+    if (!field) continue;
+    const update = value => {
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    if (page === 2 || page === 4) {
+      for (const [index, center] of [a,b,c].entries()) {
+        const letter = 'ABC'[index];
+        const row = el('label', { className:'listening-paper-choice' });
+        const radio = el('input', { type:'radio', name:'paper-q-' + number, value:letter, checked:field.value === letter });
+        radio.setAttribute('aria-label', 'Answer ' + number + ' ' + letter);
+        radio.dataset.paperQuestion = number;
+        radio.onchange = () => { if (radio.checked) update(letter); };
+        row.append(radio);
+        place(row, 95, center - 12, 630, 25);
+        sheet.append(row);
+      }
+    } else {
+      let inline;
+      if (page === 3) {
+        inline = el('select');
+        inline.append(el('option', { value:'', textContent:'—' }));
+        for (const letter of 'ABCDEFGH') inline.append(el('option', { value:letter, textContent:letter }));
+      } else {
+        inline = el('input', { type:'text', autocomplete:'off', spellcheck:false, maxLength:500 });
+        inline.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
+      }
+      inline.className = 'listening-paper-answer';
+      inline.setAttribute('aria-label', 'Answer ' + number);
+      inline.dataset.paperQuestion = number;
+      inline.inputMode = 'text';
+      inline.value = field.value;
+      inline.oninput = () => update(inline.value);
+      place(inline, a, b - 22, c, 25);
+      sheet.append(inline);
+    }
+  }
+}
+
+function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready, answers) {
   const find = selector => pane.querySelector(selector);
   const previous = find('[data-pdf-previous]');
   const next = find('[data-pdf-next]');
@@ -64,18 +139,23 @@ function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
   const pageText = find('[data-pdf-text]');
   const viewport = find('[data-pdf-viewport]');
   const anchors = new Map();
-  let task, doc, draw, closed = false, request = 0, pageNumber = 1;
+  const zoom = find('[data-pdf-zoom]');
+  let task, doc, draw, layout, closed = false, request = 0, pageNumber = 1;
+  const limits = () => layout && answers.singlePart
+    ? [layout.starts[answers.singlePart - 1], (layout.starts[answers.singlePart] ?? doc.numPages + 1) - 1]
+    : [1, doc.numPages];
   let chosen = initiallySelected, manual = false;
 
   function updateControls() {
-    previous.disabled = !doc || pageNumber <= 1;
-    next.disabled = !doc || pageNumber >= doc.numPages;
+    previous.disabled = !doc || pageNumber <= limits()[0];
+    next.disabled = !doc || pageNumber >= limits()[1];
   }
 
   async function showPage(number) {
     if (closed || !doc) return;
     const revision = ++request;
-    pageNumber = Math.max(1, Math.min(number, doc.numPages));
+    const [first, last] = limits();
+    pageNumber = Math.max(first, Math.min(number, last));
     const target = pageNumber;
     draw?.cancel();
     viewport.setAttribute('aria-busy', 'true');
@@ -94,7 +174,14 @@ function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
       draw = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: view });
       await draw.promise;
       if (closed || revision !== request) return;
-      viewport.replaceChildren(canvas);
+      if (layout) {
+        const sheet = pane.ownerDocument.createElement('div');
+        sheet.className = 'listening-paper-sheet';
+        sheet.append(canvas);
+        renderPaperFields(sheet, layout.pages[target - 1], target, answers);
+        viewport.replaceChildren(sheet);
+        answers.onPagePart(layout.partByPage[target - 1]);
+      } else viewport.replaceChildren(canvas);
       viewport.scrollTop = 0;
       status.textContent = 'Page ' + target + ' of ' + doc.numPages;
       pageText.textContent = '';
@@ -114,6 +201,11 @@ function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
     }
   }
 
+  zoom.onclick = () => {
+    const on = viewport.classList.toggle('listening-paper-zoomed');
+    zoom.setAttribute('aria-pressed', String(on));
+    zoom.textContent = on ? 'Fit page' : 'Zoom';
+  };
   previous.onclick = () => { manual = true; void showPage(pageNumber - 1); };
   next.onclick = () => { manual = true; void showPage(pageNumber + 1); };
   void (async () => {
@@ -123,6 +215,17 @@ function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
       task = getDocument({ url: pdfUrl, isEvalSupported: false, useSystemFonts: true, verbosity: 0 });
       doc = await task.promise;
       if (closed) return;
+      layout = await listeningPaperLayout(doc, answers.allowOverlay).catch(() => null);
+      if (closed) return;
+      if (layout) {
+        layout.starts.forEach((number, i) => anchors.set(i + 1, number));
+        await showPage(anchors.get(chosen) || 1);
+        if (!closed && viewport.querySelector('.listening-paper-sheet')) {
+          answers.onInlineReady();
+          zoom.hidden = false;
+        }
+        return;
+      }
       await showPage(1);
       // Only jump on explicit printed headings; scanned PDFs remain fully browsable.
       for (let n = 1; n <= Math.min(doc.numPages, 40) && !closed; n++) {
@@ -145,8 +248,15 @@ function attachQuestionPdf(pane, pdfUrl, initiallySelected, ready) {
     }
   })();
   return {
+    refresh() {
+      for (const input of viewport.querySelectorAll('[data-paper-question]')) {
+        const value = answers.field(Number(input.dataset.paperQuestion))?.value ?? '';
+        if (input.type === 'radio') input.checked = input.value === value;
+        else if (input.value !== value) input.value = value;
+      }
+    },
     part(number) {
-      if (!number || chosen === number) return;
+      if (!number) return;
       chosen = number;
       manual = false;
       if (anchors.has(number) && pageNumber !== anchors.get(number)) void showPage(anchors.get(number));
@@ -190,7 +300,7 @@ export function openListeningExam(assignment, {
     '<button type="button" class="btn light" data-pdf-previous disabled aria-label="Previous PDF page">‹</button>' +
     '<span data-pdf-status role="status">Loading question PDF…</span>' +
     '<button type="button" class="btn light" data-pdf-next disabled aria-label="Next PDF page">›</button>' +
-    '</div><a href="' + pdfUrl + '" target="_blank" rel="noopener">Open PDF ↗</a></div>' +
+    '</div><button type="button" class="btn light" data-pdf-zoom aria-pressed="false" hidden>Zoom</button><a href="' + pdfUrl + '" target="_blank" rel="noopener">Open PDF ↗</a></div>' +
     '<div class="listening-pdf-viewport" data-pdf-viewport aria-busy="true"></div>' +
     '<p class="listening-pdf-text" data-pdf-text></p></section>' : '';
   const fields = part => Array.from({ length: part.end - part.start }, (_, index) => {
@@ -300,14 +410,15 @@ export function openListeningExam(assignment, {
     state = remaining > 0 ? 'running' : 'expired';
     if (Array.isArray(attempt.answers)) {
       for (const field of allFields) field.value = attempt.answers[Number(field.dataset.listeningInput)] ?? '';
+      questionPdf?.refresh();
     }
   }
-  function selectPart(index) {
+  function selectPart(index, jump = true) {
     if (index < 0 || index >= visibleSections.length) return;
     activePart = index;
     for (const [i, tab] of all('[data-listening-part]').entries()) tab.setAttribute('aria-pressed', String(i === activePart));
     for (const [i, part] of all('[data-listening-section]').entries()) part.hidden = i !== activePart;
-    questionPdf?.part(printedPart());
+    if (jump) questionPdf?.part(printedPart());
     const partsPane = q('.listening-parts');
     if (partsPane) partsPane.scrollTop = 0;
   }
@@ -530,7 +641,16 @@ export function openListeningExam(assignment, {
   modal.addEventListener('close', cleanup, { once: true });
   restorePractice();
   if (pdf) questionPdf = attachQuestionPdf(q('[data-listening-pdf]'), pdfUrl,
-    printedPart(), () => { pdfReady = true; render(); });
+    printedPart(), () => { pdfReady = true; render(); }, {
+      allowOverlay: !isReading && count === 40,
+      singlePart: selected ? printedPart() : null,
+      field: number => allFields.find(field => Number(field.dataset.listeningInput) === number - 1),
+      onPagePart: part => {
+        const index = visibleSections.findIndex(section => section.title === 'Part ' + part);
+        if (index >= 0 && index !== activePart) selectPart(index, false);
+      },
+      onInlineReady: () => q('.listening-workspace').classList.add('listening-inline-paper')
+    });
   render();
   if (mode === 'mock') {
     void (async () => {
