@@ -1165,3 +1165,17 @@ dialog.cd-exam{--cd-red:#b91426;--cd-ink:#18191b;--cd-line:#d4d5d8;background:#f
   .cd-exam .cd-part-strip{font-size:12px;padding:8px 10px;gap:9px}
 }
 .cd-exam .cd-test:is(.cd-timer-idle,.cd-timer-paused) .cd-settings,[data-pdf-reading-test] [hidden],label[hidden]:has([data-pdf-reading-test]){display:none}
+
+/* Practice or Mock is a deliberate choice before starting an attempt. */
+.exam-mode-picker{display:grid;gap:12px}
+.exam-mode-assignment{margin:0;color:#46536a;font-size:14px;font-weight:700}
+.exam-mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.exam-mode-card{display:flex;flex-direction:column;gap:10px;align-items:stretch;padding:16px;min-width:0;border:1px solid #d8dce3;border-radius:12px;background:#fff}
+.exam-mode-card h3{margin:0;font-size:19px}
+.exam-mode-card p{margin:0;line-height:1.5;font-size:14px}
+.exam-mode-card label{font-size:13px;font-weight:700}
+.exam-mode-card button{margin-top:auto;min-height:40px}
+.exam-mode-duration{color:#9d1726;font-weight:700}
+.exam-mode-mock{border-top:3px solid #b91426}
+.exam-mode-mock button{background:#b91426;border-color:#b91426;color:#fff}
+@media(max-width:560px){.exam-mode-grid{grid-template-columns:1fr}.exam-mode-card{padding:13px}}

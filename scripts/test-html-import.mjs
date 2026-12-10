@@ -43,6 +43,7 @@ test('HTML assignment validation and student grading', { timeout: 10000 }, async
     assert.equal(item.questions, 2);
     assert(!item.hasPdf);
     assert(!('keys' in item));
+    assert.equal((await post('assignments/' + id + '/timer', { action: 'start', mode: 'mock' }, student)).status, 200);
     const submitted = await post('assignments/' + id + '/submit', { answers: ['salmon', 'river'] }, student);
     assert.equal(submitted.status, 201);
     assert.equal((await submitted.json()).raw, 2);

@@ -2,6 +2,7 @@ import http from 'node:http';
 import { catalogSchema, createCatalog } from './catalog.js';
 import { mockPackSchema, createMockPacks } from './mock-packs.js';
 import { gradeAnswers, questionGroups, readCdPrompt, readingFormat, validatedReading } from './reading.js';
+import { listeningSections } from './public/listening-exam.js';
 import { authorizationUrl, oauthDigest, oauthToken, providerConfig, verifiedIdentity, workspacePath } from './oauth.js';
 import { createClient } from '@libsql/client';
 import { extractText, getDocumentProxy } from 'unpdf';
@@ -85,6 +86,12 @@ const schema = `
     assignment INTEGER NOT NULL, student INTEGER NOT NULL,
     PRIMARY KEY(assignment, student),
     FOREIGN KEY(assignment, student) REFERENCES reading_attempts(assignment, student) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS practice_score_limits (
+    assignment INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    student INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    next_at INTEGER NOT NULL,
+    PRIMARY KEY(assignment,student)
   );
   CREATE TABLE IF NOT EXISTS mock_stage_drafts (
     assignment INTEGER NOT NULL REFERENCES assignments(id), student INTEGER NOT NULL REFERENCES users(id),
@@ -225,6 +232,9 @@ const publicFiles = {
   '/html-test.js': ['html-test.js', 'text/javascript; charset=utf-8'],
   '/reading-pdf.js': ['reading-pdf.js', 'text/javascript; charset=utf-8'],
   '/reading-layout.js': ['reading-layout.js', 'text/javascript; charset=utf-8'],
+  '/reading-practice.js': ['reading-practice.js', 'text/javascript; charset=utf-8'],
+  '/listening-exam.js': ['listening-exam.js', 'text/javascript; charset=utf-8'],
+  '/listening-exam.css': ['listening-exam.css', 'text/css; charset=utf-8'],
   '/vendor/pdfjs.mjs': ['vendor/pdfjs.mjs', 'text/javascript; charset=utf-8'],
   '/vendor/LICENSE_PDFJS.txt': ['vendor/LICENSE_PDFJS.txt', 'text/plain; charset=utf-8'],
   '/teacher-desk.webp': ['teacher-desk.webp', 'image/webp'],
@@ -563,6 +573,8 @@ function answerReview(submission, assignment) {
 
 const databaseNow = "ROUND((julianday('now') - 2440587.5) * 86400000)";
 const readingDuration = 60 * 60 * 1000;
+const listeningDuration = 32 * 60 * 1000;
+const objectiveExam = assignment => ['Reading', 'Listening'].includes(assignment.kind);
 const isMockAttemptSql = `EXISTS (SELECT 1 FROM reading_mock_attempts mock
   WHERE mock.assignment=reading_attempts.assignment AND mock.student=reading_attempts.student)`;
 
@@ -576,10 +588,10 @@ function readingAttemptState(attempt) {
 
 const getReadingAttempt = (id, student) => get('SELECT *, ' + isMockAttemptSql + ' AS mock FROM reading_attempts WHERE assignment=? AND student=?', id, student);
 
-function readingAttemptPayload(attempt, count) {
+function readingAttemptPayload(attempt, count, duration) {
   const answers = JSON.parse(attempt.answers);
   if (answers.length !== count) fail(409, 'Your saved attempt no longer matches this test. Ask your teacher for help.');
-  return { ...readingAttemptState(attempt), answers };
+  return { ...readingAttemptState(attempt), answers, duration };
 }
 
 function validateAnswers(answers, count) {
@@ -589,22 +601,44 @@ function validateAnswers(answers, count) {
   }
 }
 
+function sendExamAudio(req, res, bytes, type) {
+  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
+  const requested = typeof req.headers.range === 'string' && !req.headers['if-range'] ? req.headers.range : '';
+  const match = /^bytes=(\d*)-(\d*)$/.exec(requested);
+  if (match && (match[1] || match[2])) {
+    const size = bytes.length;
+    const suffix = match[1] === '';
+    const start = suffix ? Math.max(0, size - Number(match[2])) : Number(match[1]);
+    const end = Math.min(size - 1, suffix || !match[2] ? size - 1 : Number(match[2]));
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) {
+      return res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + size }).end();
+    }
+    const part = bytes.subarray(start, end + 1);
+    return res.writeHead(206, { ...headers, 'Content-Range': 'bytes ' + start + '-' + end + '/' + size,
+      'Content-Length': part.length }).end(req.method === 'HEAD' ? undefined : part);
+  }
+  return res.writeHead(200, { ...headers, 'Content-Length': bytes.length }).end(req.method === 'HEAD' ? undefined : bytes);
+}
+
 async function readingTimer(user, assignment, form) {
-  if (user.role !== 'student' || assignment.kind !== 'Reading' || !readCdPrompt(assignment.prompt)) fail(403, 'This test has no student timer.');
+  if (user.role !== 'student' || !objectiveExam(assignment)) fail(403, 'This test has no student timer.');
   const id = assignment.id;
   const student = user.id;
   const now = Date.now();
   const count = JSON.parse(assignment.keys).length;
+  const stage = await mockPacks.stageState(user.id, id);
+  const duration = stage?.durationMinutes > 0 ? stage.durationMinutes * 60_000
+    : assignment.kind === 'Listening' ? listeningDuration : readingDuration;
   if (await get('SELECT 1 FROM submissions WHERE assignment=? AND student=?', id, student)) fail(409, 'This assignment is already submitted.');
   if (form.action === 'status') {
     const attempt = await getReadingAttempt(id, student);
-    return { attempt: attempt ? readingAttemptPayload(attempt, count) : null };
+    return { attempt: attempt ? readingAttemptPayload(attempt, count, duration) : null };
   }
   if (form.action === 'start') {
     if (form.mode !== undefined && !['practice', 'mock'].includes(form.mode)) fail(400, 'Choose Practice or Mock mode.');
-    const stage = await mockPacks.stageState(user.id, id);
-    if (stage && (!stage.deadline || form.mode !== 'mock')) fail(409, 'Start this Reading section from Full Mock.');
-    const deadline = stage?.deadline ?? now + readingDuration;
+    if (!readCdPrompt(assignment.prompt) && form.mode !== 'mock') fail(400, 'Start Practice from the assignment page.');
+    if (stage && (!stage.deadline || form.mode !== 'mock')) fail(409, 'Start this section from Full Mock.');
+    const deadline = stage?.deadline ?? now + duration;
     const start = {
       sql: `INSERT OR IGNORE INTO reading_attempts (assignment,student,deadline,remaining,answers)
         SELECT id,?,?,?,? FROM assignments WHERE id=? AND teacher IS ? AND kind=? AND level=? AND keys=? AND prompt=?
@@ -637,12 +671,46 @@ async function readingTimer(user, assignment, form) {
   } else fail(400, 'Unknown timer action.');
   const attempt = await getReadingAttempt(id, student);
   if (!attempt) fail(409, form.action === 'start' ? 'The test changed or was submitted. Refresh and try again.' : 'Open the test to start the timer.');
-  const result = readingAttemptPayload(attempt, count);
+  const result = readingAttemptPayload(attempt, count, duration);
   if (form.action === 'start' && form.mode !== undefined && form.mode !== result.mode) {
     fail(409, 'This attempt is already in ' + result.mode + ' mode.');
   }
   if (attempt.mock && ['pause', 'resume'].includes(form.action)) fail(409, 'Mock tests cannot be paused or resumed.');
   return result;
+}
+
+async function scorePractice(user, assignment, form) {
+  if (user.role !== 'student' || !objectiveExam(assignment)) fail(403, 'Practice is not available for this assignment.');
+  if (await mockPacks.stageState(user.id, assignment.id)) fail(409, 'Practice is not available inside a full mock.');
+  const mock = await getReadingAttempt(assignment.id, user.id);
+  if (mock?.mock && mock.deadline > Date.now() && !await get(
+    'SELECT 1 FROM submissions WHERE assignment=? AND student=?', assignment.id, user.id)) {
+    fail(409, 'Finish your active mock before checking a practice score.');
+  }
+  const keys = JSON.parse(assignment.keys);
+  const sections = assignment.kind === 'Reading' ? readCdPrompt(assignment.prompt) : null;
+  const { start, end, answers } = form;
+  validateAnswers(answers, keys.length);
+  let allowed = start === 0 && end === keys.length;
+  if (!allowed && sections) {
+    let offset = 0;
+    allowed = sections.some(section => {
+      const from = offset;
+      offset += section.groups.reduce((total, group) => total + group.numbers.length, 0);
+      return start === from && end === offset;
+    });
+  } else if (!allowed) {
+    allowed = listeningSections({ ...assignment, questions: keys.length }).some(part => part.start === start && part.end === end);
+  }
+  if (!allowed || end <= start) fail(400, 'Select a complete practice section.');
+  const now = Date.now();
+  const gate = await run(`INSERT INTO practice_score_limits (assignment,student,next_at) VALUES (?,?,?)
+    ON CONFLICT(assignment,student) DO UPDATE SET next_at=excluded.next_at
+    WHERE practice_score_limits.next_at<=?`, assignment.id, user.id, now + 2500, now);
+  if (!gate.rowsAffected) fail(429, 'Wait a moment before checking another practice score.');
+  const selection = answers.map((value, i) => i >= start && i < end ? value : '');
+  const correct = gradeAnswers(selection, keys, sections, normalize);
+  return { raw: correct.slice(start, end).filter(Boolean).length, total: end - start };
 }
 
 function gradeResponse(assignment, answers, keys) {
@@ -1105,12 +1173,19 @@ export async function handler(req, res) {
       const column = attachment[2];
       const row = await scopedAssignment(user, Number(attachment[1]), column + ',audio_type');
       if (!row[column]) fail(404, 'File not found.');
-      return res.writeHead(200, { 'Content-Type': column === 'pdf' ? 'application/pdf' : row.audio_type }).end(Buffer.from(row[column]));
+      const bytes = Buffer.from(row[column]);
+      if (column === 'audio') return sendExamAudio(req, res, bytes, row.audio_type);
+      return res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(bytes);
     }
     const timer = /^\/api\/assignments\/(\d+)\/timer$/.exec(path);
     if (timer && post) {
       const form = await body(req);
       return send(res, await readingTimer(user, await scopedAssignment(user, Number(timer[1])), form));
+    }
+    const practice = /^\/api\/assignments\/(\d+)\/practice-score$/.exec(path);
+    if (practice && post) {
+      const form = await body(req);
+      return send(res, await scorePractice(user, await scopedAssignment(user, Number(practice[1])), form));
     }
     const submit = /^\/api\/assignments\/(\d+)\/submit$/.exec(path);
     if (submit && post) {
@@ -1120,7 +1195,7 @@ export async function handler(req, res) {
       const keys = JSON.parse(assignment.keys);
       const stage = await mockPacks.stageState(user.id, assignment.id);
       const cd = readCdPrompt(assignment.prompt);
-      const attempt = cd ? await getReadingAttempt(assignment.id, user.id) : null;
+      const attempt = objectiveExam(assignment) ? await getReadingAttempt(assignment.id, user.id) : null;
       const deadline = stage?.deadline ?? (attempt?.mock ? attempt.deadline : null);
       const expiredMockScore = async () => {
         if (deadline === null || deadline > Date.now()) return null;
@@ -1129,6 +1204,7 @@ export async function handler(req, res) {
       };
 
       if (stage && !stage.deadline) fail(409, 'Start this mock section first.');
+      if (!stage && objectiveExam(assignment) && !attempt) fail(409, 'Start Mock mode before submitting a scored attempt.');
       if (deadline !== null && deadline <= Date.now()) {
         const score = await expiredMockScore();
         if (!score) fail(409, 'The mock section ended and its result is being finalized.');

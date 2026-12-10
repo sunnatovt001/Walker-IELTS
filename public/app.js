@@ -1,5 +1,7 @@
 import { openCatalogAdmin } from './catalog-admin.js';
 import { inlineReadingGroup, passageParagraphs, withoutAnswerMarkers } from './reading-layout.js';
+import { bindReadingPractice } from './reading-practice.js';
+import { listeningSections, openListeningExam } from './listening-exam.js';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -416,7 +418,7 @@ function studentDashboard() {
   const due = open.filter(assignment => !assignment.catalog && assignment.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 3);
   const recent = dashboard.submissions.slice(0, 3);
   return '<div class="student-overview"><header class="student-dashboard-title"><h1>Dashboard</h1></header>' +
-    '<section class="student-continue"><div>' + (started ? '<p class="eyebrow">Continue practice</p>' : '') +
+    '<section class="student-continue"><div>' + (started ? '<p class="eyebrow">Continue ' + (mode === 'mock' ? 'mock' : 'practice') + '</p>' : '') +
     '<h2>' + (started ? esc(started.title) : 'Start practising') + '</h2>' +
     (started ? '' : '<p>Choose a task and start practising.</p>') +
     (started ? link(resumePath + '/' + started.id, 'Resume', 'accent', 'arrow') :
@@ -723,11 +725,13 @@ function fullMockCards() {
     }).join('') + '</div></section>';
 }
 
+const hasExamMode = assignment => assignment && assignment.questions > 0 && ['Reading', 'Listening'].includes(assignment.kind);
+
 function mocks() {
   const submissions = new Map(dashboard.submissions.map(row => [row.assignment, row]));
   const modes = new Map((dashboard.readingAttempts || []).map(attempt => [attempt.assignment, attempt.mode]));
   const availableCatalog = new Set((dashboard.library || []).filter(item => item.available).map(item => item.id));
-  const cards = dashboard.assignments.filter(assignment => assignment.cd &&
+  const cards = dashboard.assignments.filter(assignment => hasExamMode(assignment) && !assignment.fullMock &&
     (!assignment.catalog || availableCatalog.has(assignment.id))).map(assignment => {
     const result = submissions.get(assignment.id);
     const mode = modes.get(assignment.id);
@@ -736,13 +740,14 @@ function mocks() {
       : mode === 'practice'
         ? link((assignment.catalog ? pathsByPage.library : pathsByPage.tasks) + '/' + assignment.id, 'Continue practice', 'light', 'arrow')
         : link('/mock-tests/' + assignment.id, mode === 'mock' ? 'Continue mock' : 'Open mock', 'accent', 'arrow');
-    return '<article class="workspace-panel student-feature-card">' + tile('reading', 'blue-soft') +
-      '<h2>' + esc(assignment.title) + '</h2><p class="student-feature-meta">Reading · 60 minutes · ' +
+    return '<article class="workspace-panel student-feature-card">' + tile(assignment.kind.toLowerCase(), 'blue-soft') +
+      '<h2>' + esc(assignment.title) + '</h2><p class="student-feature-meta">' + assignment.kind + ' · ' +
+      (assignment.kind === 'Listening' ? '32' : '60') + ' minutes · ' +
       assignment.questions + ' questions</p><div class="student-feature-actions">' + control + '</div></article>';
   }).join('');
-  return featurePage('Mock Tests', 'Take a timed CD Reading test. The timer keeps running if you leave. Each assignment has one scored attempt.',
+  return featurePage('Mock Tests', 'Take a timed Reading or Listening test. The timer keeps running if you leave. Each assignment has one scored attempt.',
     fullMockCards() + (cards ? '<div class="student-feature-grid">' + cards + '</div>' : '<section class="workspace-panel">' +
-    empty('Accessible CD Reading tests from your classroom and Library will appear here.') + '</section>'));
+    empty('Accessible Reading and Listening tests from your classroom and Library will appear here.') + '</section>'));
 }
 
 function pricing() {
@@ -975,9 +980,11 @@ function render(route) {
   });
   if (route.assignment) {
     const assignment = dashboard.assignments.find(item => item.id === route.assignment);
-    if (page === 'mocks' && assignment?.cd) {
+    if (page === 'mocks' && hasExamMode(assignment)) {
       const result = dashboard.submissions.find(row => row.assignment === assignment.id);
-      openCdReading(assignment, result, 'mock');
+      if (result && !assignment.cd) viewAssignment(assignment);
+      else if (assignment.cd) openCdReading(assignment, result, 'mock');
+      else openObjectiveExam(assignment, 'mock');
     } else if (page === 'library' && assignment?.catalog && (assignment.fullMock || dashboard.library?.some(item => item.id === assignment.id && item.available))) {
       viewAssignment(assignment);
     } else if (page === 'tasks' && assignment) viewAssignment(assignment);
@@ -1567,8 +1574,66 @@ function addStudent() {
   });
 }
 
+function openObjectiveExam(assignment, mode, section = null) {
+  if (assignment.cd) return openCdReading(assignment, null, mode === 'practice' ? 'private-practice' : mode, section);
+  return openListeningExam(assignment, {
+    mode, section, userId: user.id, openModal, modal,
+    api: async (path, values) => {
+      const data = await api(path, values);
+      if (path === 'assignments/' + assignment.id + '/timer' && values?.action === 'start' && data.mode === 'mock') {
+        dashboard.startedAssignment = assignment.id;
+        dashboard.readingAttempts = (dashboard.readingAttempts || [])
+          .filter(attempt => attempt.assignment !== assignment.id).concat({ assignment: assignment.id, mode: 'mock' });
+      }
+      return data;
+    },
+    setCloseGuard: guard => { confirmDialogClose = guard; },
+    onPracticeComplete: (_, range, answers) => api('assignments/' + assignment.id + '/practice-score', {
+      start: range?.start ?? 0, end: range?.end ?? assignment.questions, answers
+    }),
+    onSubmitted: async () => {
+      dashboard = await api('dashboard');
+      navigate(assignment.fullMock ? pathsByPage.mocks : '/results/' + assignment.id + '/' + user.id, { replace: true });
+    }
+  });
+}
+
+function chooseExamMode(assignment) {
+  const parts = assignment.cd
+    ? assignment.cd.map((part, i) => ({ title: 'Passage ' + (i + 1) + ' · ' + part.title }))
+    : listeningSections(assignment);
+  const audio = assignment.kind === 'Listening';
+  const choices = parts.map((part, index) => '<option value="' + index + '">' + esc(part.title) + '</option>').join('');
+  openModal('Choose test mode', '<div class="exam-mode-picker"><p class="exam-mode-assignment">' +
+    esc(assignment.title) + ' · ' + assignment.kind + ' · ' + assignment.questions + ' questions</p>' +
+    '<div class="exam-mode-grid"><section class="exam-mode-card"><h3>Practice</h3>' +
+    '<p>Pause the timer and work on one ' + (audio ? 'section' : 'passage') +
+    ' or the entire test. Your score is private and does not submit the assignment.</p>' +
+    (parts.length > 1 ? '<label>' + (audio ? 'Section' : 'Passage') +
+    '<select data-practice-section><option value="">Entire test</option>' + choices + '</select></label>' : '') +
+    '<button type="button" class="btn light" data-exam-mode="practice">Choose Practice</button></section>' +
+    '<section class="exam-mode-card exam-mode-mock"><h3>Mock</h3><p>Take all ' + assignment.questions +
+    ' questions in one timed attempt. The clock keeps running if you leave.' +
+    (audio ? ' Play the recording once, with no pause or rewind.' : '') + '</p>' +
+    '<p class="exam-mode-duration">' + (audio ? '32 min' : '60 min') + ' · No pause</p>' +
+    '<button type="button" class="btn" data-exam-mode="mock">Choose Mock</button></section></div></div>');
+  modal.querySelectorAll('[data-exam-mode]').forEach(button => {
+    button.onclick = () => {
+      const selected = modal.querySelector('[data-practice-section]')?.value;
+      openObjectiveExam(assignment, button.dataset.examMode,
+        button.dataset.examMode === 'practice' && selected ? Number(selected) : null);
+    };
+  });
+}
+
 function viewAssignment(a) {
   const result = dashboard.submissions.find(row => row.assignment === a.id);
+  if (!teacher() && !result && hasExamMode(a)) {
+    const existing = dashboard.readingAttempts?.find(attempt => attempt.assignment === a.id);
+    if (a.fullMock || existing?.mode === 'mock') return openObjectiveExam(a, 'mock');
+    if (a.cd && existing?.mode === 'practice') return openCdReading(a, null, 'practice');
+    return chooseExamMode(a);
+  }
   if (a.cd && !teacher()) return openCdReading(a, result);
   const media = (a.hasPdf ? '<a href="/api/assignments/' + a.id + '/pdf" target="_blank" rel="noopener">Open PDF ↗</a>' : '') +
     (a.hasAudio ? '<audio controls preload="none" src="/api/assignments/' + a.id + '/audio"></audio>' : '');
@@ -1811,18 +1876,21 @@ function bindReadingHighlights(form) {
   return hide;
 }
 
-function openCdReading(assignment, result, mode = 'practice') {
+function openCdReading(assignment, result, mode = 'practice', scope = null) {
   const checks = result ? new Map((result.checks || []).map(check => [check.number, check])) : null;
   const summary = result ? '<div class="notice cd-score" role="status"><strong>Submitted score</strong><span>' +
     esc(score(result, assignment)) + (result.band === null ? '' : ' · ' + result.raw + ' / ' + assignment.questions) +
     '</span></div>' : '';
   let answerCount = 0;
   const partNumbers = [];
-  const sections = assignment.cd.map((section, index) => {
+  const partIndices = mode === 'private-practice' && Number.isInteger(scope) && assignment.cd[scope]
+    ? [scope] : assignment.cd.map((_, index) => index);
+  const sections = partIndices.map((sourceIndex, index) => {
+    const section = assignment.cd[sourceIndex];
     partNumbers.push(section.groups.flatMap(group => group.numbers));
     return '<section class="cd-part" ' + (index ? 'hidden' : '') + '>' +
       '<div class="cd-passage" tabindex="0" aria-label="Reading passage"><p class="cd-passage-number">Reading Passage ' +
-      (index + 1) + '</p><h3>' + esc(section.title) +
+      (sourceIndex + 1) + '</p><h3>' + esc(section.title) +
       '</h3><div class="cd-passage-copy">' + passageParagraphs(section.passage).map(paragraph =>
         '<p>' + esc(paragraph) + '</p>').join('') + '</div></div>' +
       '<div class="cd-questions" tabindex="0" aria-label="Questions">' + section.groups.map(group => {
@@ -1833,9 +1901,9 @@ function openCdReading(assignment, result, mode = 'practice') {
   }).join('');
   let answerIndex = 0;
   const parts = partNumbers.map((numbers, index) => '<div class="cd-nav-part">' +
-    '<button type="button" class="cd-part-link" data-cd-part="' + index + '">Part ' + (index + 1) +
+    '<button type="button" class="cd-part-link" data-cd-part="' + index + '">Part ' + (partIndices[index] + 1) +
     ' <span data-cd-count>0 of ' + numbers.length + '</span></button>' +
-    '<div class="cd-number-strip" aria-label="Part ' + (index + 1) + ' questions">' +
+    '<div class="cd-number-strip" aria-label="Part ' + (partIndices[index] + 1) + ' questions">' +
     numbers.map(number => '<button type="button" class="cd-number" data-cd-number="' + number +
       '" data-answer-index="' + answerIndex++ + '" aria-label="Question ' + number + '">' + number + '</button>').join('') +
     '</div></div>').join('');
@@ -1880,7 +1948,7 @@ function openCdReading(assignment, result, mode = 'practice') {
   function select(part) {
     if (part < 0 || part >= panels.length) return;
     activePart = part;
-    form.querySelector('[data-active-reading-part]').textContent = 'Part ' + (part + 1);
+    form.querySelector('[data-active-reading-part]').textContent = 'Part ' + (partIndices[part] + 1);
     const numbers = partNumbers[part];
     form.querySelector('[data-reading-range]').textContent = numbers.length === 1
       ? 'Read the passage and answer question ' + numbers[0] + '.'
@@ -1942,7 +2010,22 @@ function openCdReading(assignment, result, mode = 'practice') {
     });
   }
   updateNumbers([]);
-  if (!result) startReadingTimer(form, assignment, answerCount, updateNumbers, mode);
+  if (!result && mode === 'private-practice') {
+    const single = Number.isInteger(scope) && assignment.cd[scope];
+    const start = single ? assignment.cd.slice(0, scope).reduce((n, part) =>
+      n + part.groups.reduce((count, group) => count + group.numbers.length, 0), 0) : 0;
+    const end = start + answerCount;
+    bindReadingPractice({
+      form, assignmentId: assignment.id, userId: user.id, scope: single ? 'part-' + scope : 'all',
+      answerCount, updateNumbers,
+      score: answers => api('assignments/' + assignment.id + '/practice-score', {
+        start, end, answers: Array.from({ length: assignment.questions }, (_, i) =>
+          i >= start && i < end ? answers[i - start] : '')
+      }),
+      onError: error => showError(error, modal),
+      onCloseGuard: guard => { confirmDialogClose = guard; }
+    });
+  } else if (!result) startReadingTimer(form, assignment, answerCount, updateNumbers, mode);
 }
 
 function startReadingTimer(form, assignment, answerCount, updateNumbers, mode) {
