@@ -63,6 +63,12 @@ Testlarni faqat admin qo‘shishi, tahrirlashi va o‘chirishi mumkin. Ustoz avv
 
 PDF fayl brauzerda qoladi. Serverga faqat nashr qilinayotgan test yuboriladi. Import matni belgilanadigan 30 MB va 250 sahifagacha bo‘lgan PDF’lar uchun. Skanerlangan PDF uchun avval OCR kerak. Boshqa formatdagi kitoblarda aniq Passage 1–3 va Questions sarlavhalari kerak. PDF’da kalit topilmasa, nashrdan oldin kalitni qo‘lda to‘ldiring. O‘quvchilar testni Reading bo‘limida ochadi va topshirgach savolma-savol natijani ko‘radi.
 
+## Reading va Listening uchun HTML importi
+
+Admin panelida **New assignment** tugmasini bosing. **Skill** menyusidan Reading yoki Listening’ni, **Test material** menyusidan **HTML file**’ni tanlang. Savollar va matn faylning o‘zida bo‘lishi kerak. Fayl faqat boshqa saytga yo‘naltirsa, testning to‘liq HTML nusxasini yuklang.
+
+Import qilingan matn va savollar sonini asl test bilan solishtiring. Kalit fayldan topilsa, maydonlar avtomatik to‘ladi. Yetishmagan yoki zid javoblarni qo‘lda kiriting. Muqobil javoblarni `|` bilan ajrating. Listening uchun audio ham yuklang. Maxsus standalone CDI eksportlarida Reading uchun passage va savol guruhlari CD ko‘rinishida ochiladi. Oddiy HTML fayllar matn ko‘rinishiga o‘tadi. O‘quvchi javoblari admin tasdiqlagan kalit bo‘yicha baholanadi.
+
 ## Vazifalar va baholash
 
 - **Reading va Listening.** Ustoz PDF fayl va javob kalitini yuklaydi. Sayt PDF matnini chiqarib, faylni va raqamlangan javob maydonlarini vazifaga biriktiradi. Skanerlangan PDF faylning o‘zi ochiladi. Listening uchun audio ham yuklanadi. Kalitda har qator bitta savolga mos keladi va muqobil javoblar `|` orqali ko‘rsatiladi.

@@ -1111,47 +1111,179 @@ function editAssignment(existing) {
   let dirty = false;
   selector.form.addEventListener('input', () => { dirty = true; });
   confirmDialogClose = () => !dirty || window.confirm('Discard unsaved changes to this assignment?');
+  const publish = selector.form.querySelector('[type=submit]');
+  let saving = false;
+  function updatePublish() {
+    const importing = fields.querySelector('[data-source]')?.value === 'html';
+    const preview = fields.querySelector('[data-html-preview]');
+    const answers = [...fields.querySelectorAll('[data-html-answer]:enabled')];
+    publish.disabled = saving || (importing && (!preview?.value.trim() || !answers.length ||
+      answers.some(input => !input.value.split('|').some(value => value.trim()))));
+  }
+  function bindSource(kind) {
+    const source = fields.querySelector('[data-source]');
+    if (!source) return;
+    const pdf = fields.querySelector('[name=pdf]');
+    const file = fields.querySelector('[data-html-file]');
+    const html = fields.querySelector('[data-html-section]');
+    const preview = html.querySelector('[data-html-preview]');
+    const answerList = html.querySelector('[data-html-answers]');
+    const status = html.querySelector('[role=status]');
+    const countInput = html.querySelector('[data-html-count]');
+    const review = html.querySelector('[data-html-review]');
+    let parsed = false;
+    const manual = fields.querySelector('[name=keys]');
+    let version = 0;
+    function showSource() {
+      const importing = source.value === 'html';
+      pdf.disabled = source.value !== 'pdf';
+      pdf.parentElement.parentElement.hidden = pdf.disabled;
+      html.hidden = !importing;
+      file.disabled = !importing;
+      manual.disabled = importing;
+      manual.parentElement.parentElement.hidden = importing;
+      countInput.disabled = !importing || !parsed;
+      preview.disabled = !importing || !parsed;
+      answerList.querySelectorAll('input').forEach(input => { input.disabled = !importing || input.parentElement.hidden; });
+      updatePublish();
+    }
+    source.onchange = showSource;
+    function resizeAnswers() {
+      const count = countInput.validity.valid ? countInput.valueAsNumber : 0;
+      for (let i = answerList.children.length; i < count; i++) {
+        const label = document.createElement('label');
+        label.textContent = 'Answer ' + (i + 1);
+        const input = document.createElement('input');
+        input.required = true;
+        input.maxLength = 500;
+        input.readOnly = locked;
+        input.dataset.htmlAnswer = '';
+        label.append(input);
+        answerList.append(label);
+      }
+      [...answerList.children].forEach((label, i) => {
+        label.hidden = i >= count;
+        label.style.display = i >= count ? 'none' : '';
+      });
+      showSource();
+    }
+    countInput.oninput = resizeAnswers;
+    preview.oninput = updatePublish;
+    answerList.oninput = updatePublish;
+    file.onchange = async () => {
+      const current = ++version;
+      parsed = false;
+      review.hidden = true;
+      html.cdSections = null;
+      preview.readOnly = false;
+      preview.value = '';
+      answerList.replaceChildren();
+      status.textContent = '';
+      updatePublish();
+      const selected = file.files[0];
+      if (!selected) return;
+      status.textContent = 'Reading HTML…';
+      try {
+        if (selected.size > 2 * 1024 * 1024) throw new Error('Choose an HTML file up to 2 MB.');
+        const { parseHtmlTest } = await import('./html-test.js');
+        const test = await parseHtmlTest(await selected.text());
+        if (version !== current) return;
+        if (locked && test.keys.length && existing.keys.length !== test.keys.length) {
+          throw new Error('This test is locked. Choose a file with the same number of questions.');
+        }
+        html.cdSections = kind === 'Reading' ? test.sections ?? null : null;
+        preview.readOnly = Boolean(html.cdSections);
+        parsed = true;
+        review.hidden = false;
+        const answers = locked ? existing.keys : test.keys;
+        preview.value = test.prompt;
+        countInput.value = answers.length || '';
+        countInput.readOnly = locked || Boolean(html.cdSections);
+        countInput.disabled = false;
+        resizeAnswers();
+        answers.forEach((answer, index) => { answerList.children[index].querySelector('input').value = answer; });
+        const missing = answers.filter(answer => !answer.trim()).length;
+        status.textContent = !answers.length ? 'Enter the question count and answer key below.' :
+          answers.length + ' questions detected. ' + (missing ? 'Enter the ' + missing +
+          ' missing answers below.' : 'Review the answer key before publishing.') +
+          (html.cdSections ? ' Passages and question groups will open in the CD Reading view.' : '');
+        if (source.isConnected && source.value === 'html' && selector.value === kind && !selector.form.elements.title.value.trim()) {
+          selector.form.elements.title.value = test.title.slice(0, 180);
+        }
+      } catch (error) {
+        if (version === current) status.textContent = error.message || 'Unable to read this HTML file.';
+      } finally {
+        if (version === current) showSource();
+      }
+    };
+    showSource();
+  }
   function renderFields() {
     const kind = selector.value;
     if (previousKind) drafts.set(previousKind, [...fields.childNodes]);
     previousKind = kind;
     if (drafts.has(kind)) {
       fields.replaceChildren(...drafts.get(kind));
+      updatePublish();
       return;
     }
     const sameKind = existing?.kind === kind;
     const general = sameKind && existing.level === 'General';
-    const retained = sameKind && existing.hasPdf;
     const hasAudio = sameKind && existing.hasAudio;
     fields.innerHTML = ['Listening', 'Reading'].includes(kind)
-      ? '<label>' + (retained ? 'Replace assignment PDF (optional)' : 'Assignment PDF') +
-        '<input name="pdf" type="file" accept=".pdf,application/pdf"' + (!sameKind ? ' required' : '') + '></label>' +
+      ? '<label>Test material<select data-source>' + (sameKind ? '<option value="keep">Keep current material</option>' : '') +
+        '<option value="pdf">PDF file</option><option value="html">HTML file</option></select></label>' +
+        '<div><label>Assignment PDF<input name="pdf" type="file" accept=".pdf,application/pdf" required></label></div>' +
+        '<div data-html-section hidden><label>Test HTML<input type="file" data-html-file accept=".html,.htm,text/html" required></label>' +
+        '<p class="help" role="status"></p><div data-html-review hidden><details><summary>Preview imported text</summary>' +
+        '<textarea data-html-preview aria-label="Imported test text" rows="7" maxlength="40000"></textarea></details>' +
+        '<label>Number of questions<input data-html-count type="number" min="1" max="40" step="1" required></label><div class="answer-grid" data-html-answers></div></div></div>' +
         (kind === 'Listening' ? '<label>' + (hasAudio ? 'Replace listening audio (optional)' : 'Listening audio') +
           '<input name="audio" type="file" accept="audio/*"' + (hasAudio ? '' : ' required') + '></label>' :
           '<label>Reading test type<select name="level"' + (locked ? ' disabled' : '') +
           '><option value="Academic">Academic</option><option value="General"' + (general ? ' selected' : '') +
           '>General Training</option></select></label>') +
-        '<label>Answer key<textarea name="keys" required placeholder="One answer per line"' + (locked ? ' readonly' : '') + '>' +
-        (sameKind ? esc(existing.keys.join('\n')) : '') + '</textarea></label>' +
+        '<div><label>Answer key<textarea name="keys" required placeholder="One answer per line"' + (locked ? ' readonly' : '') + '>' +
+        (sameKind ? esc(existing.keys.join('\n')) : '') + '</textarea></label></div>' +
         (adminUploadLimit < 10 * 1024 * 1024 ? '<p class="help">The PDF and audio together must be at most ' + (adminUploadLimit / 1048576) + ' MB.</p>' : '') +
         '<p class="help">Separate acceptable alternatives with |. An estimated IELTS band is available for 40-question assignments.</p>'
       : '<label>Prompt and instructions<textarea name="prompt" required maxlength="40000">' +
         (sameKind ? esc(existing.prompt) : '') + '</textarea></label>';
+    bindSource(kind);
+    updatePublish();
   }
   selector.onchange = renderFields;
   renderFields();
   bindForm(modal, async values => {
     const form = Object.fromEntries(values);
     form.kind = selector.value;
+    if (fields.querySelector('[data-source]')?.value === 'html') {
+      const answers = [...fields.querySelectorAll('[data-html-answer]:enabled')].map(input => input.value.trim());
+      const prompt = fields.querySelector('[data-html-preview]').value;
+      if (!prompt || !answers.length || answers.some(answer => !answer.split('|').some(value => value.trim()))) {
+        throw new Error('Review the HTML file and enter an answer for each question.');
+      }
+      form.keys = answers.join('\n');
+      const sections = fields.querySelector('[data-html-section]').cdSections;
+      if (sections) form.cd = sections;
+      else { form.htmlPrompt = prompt; form.htmlQuestionCount = answers.length; }
+    }
     if (locked && existing.level) form.level = existing.level;
     if (adminUploadLimit < 10 * 1024 * 1024 && (form.pdf?.size || 0) + (form.audio?.size || 0) > adminUploadLimit) {
       throw new Error('The PDF and audio together must be at most ' + (adminUploadLimit / 1048576) + ' MB.');
     }
-    form.pdf = await upload(form.pdf, adminUploadLimit);
-    form.audio = await upload(form.audio, adminUploadLimit);
-    await api(existing ? 'admin/assignments/' + existing.id + '/edit' : 'admin/assignments', form);
-    modal.close();
-    await showAdminAssignments(existing ? 'Assignment updated.' : 'Assignment published.');
+    saving = true;
+    updatePublish();
+    try {
+      form.pdf = await upload(form.pdf, adminUploadLimit);
+      form.audio = await upload(form.audio, adminUploadLimit);
+      await api(existing ? 'admin/assignments/' + existing.id + '/edit' : 'admin/assignments', form);
+      modal.close();
+      await showAdminAssignments(existing ? 'Assignment updated.' : 'Assignment published.');
+    } finally {
+      saving = false;
+      updatePublish();
+    }
   });
 }
 

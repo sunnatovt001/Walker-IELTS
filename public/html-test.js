@@ -1,0 +1,204 @@
+// Read the document as inert template content. Never mount imported elements in the page.
+const numberId = /^(?:q(?:uestion)?|answer)?[-_ ]?(\d{1,2})$/i;
+const keyHeading = /^(?:answer\s*keys?|(?:correct\s+)?answers)\s*:?$/i;
+const keyRow = /^(?:Q(?:uestion)?\s*)?(\d{1,2})\s*(?:[.):=-]\s*|\s+)(.+)$/i;
+const blockTags = new Set('address article aside blockquote caption dd details div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr label li main ol p pre section table tr ul'.split(' '));
+
+function questionNumber(el) {
+  for (let node = el; node; node = node.parentElement) {
+    for (const attr of ['data-question-number', 'data-question', 'data-number', 'name', 'id']) {
+      const match = numberId.exec(node.getAttribute(attr) || '');
+      if (match) return Number(match[1]);
+    }
+  }
+  return null;
+}
+
+// Accept only literal arrays/maps of answer strings. Do not evaluate JavaScript.
+function scriptKey(script) {
+  const raw = script.textContent.trim();
+  if (script.type === 'application/json') {
+    try {
+      const data = JSON.parse(raw);
+      const named = data?.answerKey ?? data?.correctAnswers ?? data?.answers;
+      if (named !== undefined) return named;
+      if (/^(?:answer[-_]?key|correct[-_]?answers|answers)$/i.test(script.id)) return data;
+    } catch { /* Unreadable keys can be supplied by the admin. */ }
+    return null;
+  }
+  const declaration = /(?:^|[;\n])\s*(?:(?:const|let|var)\s+|window\.)(?:correctAnswers|answerKey|answers)\s*=\s*/m.exec(raw);
+  if (!declaration) return null;
+  const start = declaration.index + declaration[0].length;
+  const open = raw[start];
+  if (open !== '[' && open !== '{') return null;
+  const tokens = [];
+  const token = /\s*(?:(["'])(?:\\.|(?!\1)[^\\])*?\1|\d+|q\d+|[\[\]{},:])/iy;
+  let depth = 0;
+  token.lastIndex = start;
+  for (let n = 0; n < 2000; n++) {
+    const match = token.exec(raw);
+    if (!match) return null;
+    const value = match[0].trim();
+    if (value === '[' || value === '{') depth++;
+    if (value === ']' || value === '}') depth--;
+    if (value.startsWith("'")) {
+      const inner = value.slice(1, -1);
+      if (/\\[^'\\]/.test(inner)) return null;
+      tokens.push(JSON.stringify(inner.replace(/\\(['\\])/g, '$1')));
+    } else if (/^(?:\d+|q\d+)$/i.test(value) && /^\s*:/.test(raw.slice(token.lastIndex, token.lastIndex + 64))) {
+      tokens.push(JSON.stringify(value));
+    } else tokens.push(value);
+    if (depth === 0) {
+      if (!/^\s*(?:;|$|\n)/.test(raw.slice(token.lastIndex))) return null;
+      try { return JSON.parse(tokens.join('').replace(/,(?=[}\]])/g, '')); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+function textLines(root) {
+  const pieces = [];
+  function walk(node) {
+    if (node.nodeType === 3) { pieces.push(node.textContent.replace(/\s+/g, ' ')); return; }
+    const tag = node.localName;
+    if (tag === 'br') { pieces.push('\n'); return; }
+    const block = blockTags.has(tag);
+    if (block) pieces.push('\n');
+    if (tag === 'li' && node.parentElement?.localName === 'ol') {
+      pieces.push((node.dataset.importNumber || node.value || 1) + '. ');
+    }
+    if (tag === 'input' && !['radio', 'checkbox'].includes(node.type) || tag === 'textarea') pieces.push(' ____ ');
+    else for (const child of node.childNodes) walk(child);
+    if (block) pieces.push('\n');
+    else if (tag === 'td' || tag === 'th' || tag === 'option') pieces.push(' ');
+  }
+  walk(root);
+  return pieces.join('').split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+
+// Standalone CDI exports hold their passages, numbered groups, and answer key in
+// data JSON. Project just that data into inert text, never mount the exported UI.
+function declarativeCdi(root, title) {
+  const script = [...root.querySelectorAll('script[type="application/json"]')].find(node => node.id === 'testData');
+  if (!script) return null;
+  let data;
+  try { data = JSON.parse(script.textContent); } catch { return null; }
+  if (!Array.isArray(data?.parts) || data.parts.length !== 3 ||
+      !data.key || typeof data.key !== 'object' || Array.isArray(data.key)) return null;
+
+  const fragments = [];
+  const sections = [];
+  const seen = new Set();
+  function plain(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    template.content.querySelectorAll('script,style,title,meta,link,base,iframe,object,embed,template,noscript,svg,canvas,button,nav,[hidden],[aria-hidden="true"]').forEach(node => node.remove());
+    return textLines(template.content).join('\n').replace(/\{\{(\d{1,2})\}\}/g, '[$1] ____');
+  }
+  for (const [index, part] of data.parts.entries()) {
+    if (typeof part?.title !== 'string' || typeof part.passageHtml !== 'string' || !Array.isArray(part.groups) || !part.groups.length || part.groups.length > 40) return null;
+    const section = { title: part.title.trim().slice(0, 180), passage: plain(part.passageHtml), groups: [] };
+    if (!section.title || !section.passage || part.groups.length > 15) return null;
+    fragments.push('Passage ' + (index + 1) + ': ' + section.title, section.passage);
+    sections.push(section);
+    for (const group of part.groups) {
+      if (!Number.isInteger(group?.start) || !Number.isInteger(group?.end) ||
+          group.start < 1 || group.end > 40 || group.end < group.start || typeof group.html !== 'string') return null;
+      for (let number = group.start; number <= group.end; number++) {
+        if (seen.has(number)) return null;
+        seen.add(number);
+      }
+      const label = group.start === group.end ? 'Question ' + group.start : 'Questions ' + group.start + '–' + group.end;
+      const text = label + '\n' + plain(group.html);
+      const choices = Array.isArray(group.options) && group.options.length <= 20 &&
+        group.options.every(option => typeof option === 'string' && option.trim() && option.trim().length <= 60)
+        ? group.options.map(option => option.trim()) : [];
+      const numbers = Array.from({length: group.end - group.start + 1}, (_, n) => group.start + n);
+      fragments.push(text);
+      if (choices.length) fragments.push('Options: ' + choices.join(' / '));
+      section.groups.push({text, numbers, choices, unordered: group.kind === 'multi'});
+    }
+  }
+  if (!seen.size || Math.max(...seen) !== seen.size) return null;
+  const prompt = fragments.filter(Boolean).join('\n\n').trim();
+  if (!prompt || prompt.length > 40000) throw new Error('Upload HTML with readable test content of up to 40,000 characters.');
+  const keys = Array.from({ length: seen.size }, (_, index) => {
+    const value = data.key[index + 1];
+    const entries = Array.isArray(value) ? value : [value];
+    if (!entries.every(entry => typeof entry === 'string' || typeof entry === 'number')) return '';
+    const answer = entries.map(entry => String(entry).trim()).filter(Boolean).join(' | ');
+    return answer.length > 500 || /[\r\n]/.test(answer) ? '' : answer;
+  });
+  return { title, prompt, keys, sections };
+}
+
+export function parseHtmlTest(source) {
+  if (typeof source !== 'string' || !source.trim() || source.length > 2 * 1024 * 1024) {
+    throw new Error('Choose a non-empty HTML test up to 2 MB.');
+  }
+  const template = document.createElement('template');
+  template.innerHTML = source;
+  const root = template.content;
+  if (root.querySelector('meta[http-equiv="refresh" i]')) {
+    throw new Error('This HTML redirects to another page. Upload the file containing the passages and questions.');
+  }
+  const title = (root.querySelector('title')?.textContent || root.querySelector('h1')?.textContent || '').trim().slice(0, 180);
+  const cdi = declarativeCdi(root, title);
+  if (cdi) return cdi;
+  const candidates = new Map();
+  let count = 0;
+  function record(number, value) {
+    if (!Number.isInteger(number) || number < 1 || number > 40) return;
+    count = Math.max(count, number);
+    const options = Array.isArray(value) ? value : [value];
+    if (!options.every(option => typeof option === 'string' || typeof option === 'number')) return;
+    const answer = options.map(option => String(option).trim()).filter(Boolean).join(' | ');
+    if (!answer || answer.length > 500 || /[\r\n]/.test(answer)) return;
+    const previous = candidates.get(number);
+    candidates.set(number, previous === undefined || previous.toLowerCase() === answer.toLowerCase() ? answer : '');
+  }
+  for (const script of root.querySelectorAll('script')) {
+    const data = scriptKey(script);
+    if (Array.isArray(data)) data.forEach((value, index) => record(index + 1, value));
+    else if (data && typeof data === 'object') for (const [name, value] of Object.entries(data)) {
+      const id = numberId.exec(name);
+      if (id) record(Number(id[1]), value);
+    }
+  }
+  for (const el of root.querySelectorAll('[data-answer],[data-correct-answer],input,select,textarea')) {
+    const number = questionNumber(el);
+    if (number) record(number, el.getAttribute('data-answer') ?? el.getAttribute('data-correct-answer'));
+  }
+  root.querySelectorAll('script,style,title,meta,link,base,iframe,object,embed,template,noscript,svg,canvas,button,nav,[hidden],[aria-hidden="true"],input[type="hidden"],input[type="submit"]').forEach(el => el.remove());
+  for (const el of root.querySelectorAll('[style]')) if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.getAttribute('style'))) el.remove();
+  for (const list of root.querySelectorAll('ol')) {
+    let n = list.start || 1;
+    for (const li of list.children) if (li.localName === 'li') {
+      if (li.hasAttribute('value')) n = li.value;
+      li.dataset.importNumber = String(n++);
+    }
+  }
+  function readKeyLines(lines) {
+    for (const line of lines) {
+      const match = keyRow.exec(line);
+      if (match) record(Number(match[1]), match[2]);
+    }
+  }
+  for (const key of root.querySelectorAll('#answer-key,.answer-key,#answerKey,.answerKey,[data-answer-key]')) {
+    readKeyLines(textLines(key));
+    key.remove();
+  }
+  const lines = textLines(root);
+  const heading = lines.findIndex(line => keyHeading.test(line));
+  if (heading !== -1) {
+    readKeyLines(lines.slice(heading + 1));
+    lines.length = heading;
+  }
+  for (const line of lines) {
+    const number = /^(?:Question\s+|Q\s*)?(\d{1,2})[.)\s:]\s*\S/i.exec(line);
+    if (number && Number(number[1]) <= 40) count = Math.max(count, Number(number[1]));
+  }
+  const prompt = lines.join('\n').trim();
+  if (!prompt || prompt.length > 40000) throw new Error('Upload HTML with readable test content of up to 40,000 characters.');
+  return { title, prompt, keys: Array.from({ length: count }, (_, i) => candidates.get(i + 1) || '') };
+}

@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { catalogSchema, createCatalog } from './catalog.js';
 import { mockPackSchema, createMockPacks } from './mock-packs.js';
-import { gradeAnswers, questionGroups, readCdPrompt, validatedReading } from './reading.js';
+import { gradeAnswers, questionGroups, readCdPrompt, readingFormat, validatedReading } from './reading.js';
 import { authorizationUrl, oauthDigest, oauthToken, providerConfig, verifiedIdentity, workspacePath } from './oauth.js';
 import { createClient } from '@libsql/client';
 import { extractText, getDocumentProxy } from 'unpdf';
@@ -222,6 +222,7 @@ const publicFiles = {
   '/landing-leather.webp': ['landing-leather.webp', 'image/webp'],
   '/landing-desk-mobile.webp': ['landing-desk-mobile.webp', 'image/webp'],
   '/login-desk.webp': ['login-desk.webp', 'image/webp'],
+  '/html-test.js': ['html-test.js', 'text/javascript; charset=utf-8'],
   '/reading-pdf.js': ['reading-pdf.js', 'text/javascript; charset=utf-8'],
   '/vendor/pdfjs.mjs': ['vendor/pdfjs.mjs', 'text/javascript; charset=utf-8'],
   '/vendor/LICENSE_PDFJS.txt': ['vendor/LICENSE_PDFJS.txt', 'text/plain; charset=utf-8'],
@@ -470,24 +471,38 @@ async function adminSession(res, hash) {
 async function saveAssignment(form, owner, existing) {
   const objective = ['Reading', 'Listening'].includes(form.kind);
   const cd = form.kind === 'Reading' && form.cd !== undefined;
+  const html = form.htmlPrompt !== undefined;
+  if (html && (!objective || form.cd !== undefined || form.pdf != null)) {
+    fail(400, 'Import one Reading or Listening source at a time.');
+  }
+  if (html && (typeof form.htmlPrompt !== 'string' || !form.htmlPrompt.trim() || form.htmlPrompt.length > 40000 ||
+      form.htmlPrompt.trimStart().startsWith('{"format":"' + readingFormat + '"'))) {
+    fail(400, 'Provide a plain-text test prompt of up to 40,000 characters.');
+  }
+  if (!html && form.htmlQuestionCount !== undefined) fail(400, 'The HTML question count needs an imported test.');
   const title = String(form.title || '').trim();
   const due = String(form.due || '');
   const level = form.kind === 'Reading' && form.level === 'General' ? 'General' : 'Academic';
   if (!kinds.includes(form.kind) || !title || title.length > 180 || (due && !/^\d{4}-\d{2}-\d{2}$/.test(due))) fail(400, 'Check the assignment details.');
   const preserveFiles = existing?.kind === form.kind;
   const newPdf = objective && !cd ? file(form.pdf, 'pdf') : null;
-  const pdf = objective && !cd ? newPdf || (preserveFiles ? existing.pdf : null) : null;
+  const pdf = objective && !cd && !html ? newPdf || (preserveFiles ? existing.pdf : null) : null;
   const newAudio = form.kind === 'Listening' ? file(form.audio, 'audio') : null;
   const audio = form.kind === 'Listening' ? newAudio || (preserveFiles ? existing.audio : null) : null;
   const audioType = newAudio ? form.audio.type : audio ? existing.audio_type : null;
   if (vercel && (pdf?.byteLength || 0) + (audio?.byteLength || 0) > fileLimit) fail(413, 'The PDF and audio together must be at most 3 MB.');
   // Older demo and imported assignments can contain an inline text passage.
-  if (objective && !cd && !pdf && !preserveFiles) fail(400, 'Upload a PDF file.');
+  if (objective && !cd && !html && !pdf && !preserveFiles) fail(400, 'Upload a PDF or import an HTML test.');
   if (form.kind === 'Listening' && !audio) fail(400, 'Upload the listening audio file.');
-  const keys = objective ? String(form.keys || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+  const keyLines = objective && typeof form.keys === 'string' ? form.keys.split(/\r?\n/).map(line => line.trim()) : [];
+  const keys = keyLines.filter(Boolean);
+  if (html && (!Number.isInteger(form.htmlQuestionCount) || form.htmlQuestionCount < 1 || form.htmlQuestionCount > 40 ||
+      keys.length !== form.htmlQuestionCount || keyLines.length !== keys.length || keys.some(key => key.length > 500))) {
+    fail(400, 'Enter an answer for every imported question, in order (1–40 questions, up to 500 characters per key).');
+  }
   if (objective && (!keys.length || keys.length > 40 || keys.some(line => !line.split('|').some(normalize)))) fail(400, 'Enter 1–40 answers in the answer key, one per line.');
   const encodedKeys = JSON.stringify(keys);
-  const prompt = cd ? validatedReading(form.cd, keys) : objective
+  const prompt = html ? form.htmlPrompt.trim() : cd ? validatedReading(form.cd, keys) : objective
     ? (newPdf ? await extractPDF(newPdf) : existing.prompt) : String(form.prompt || '').trim();
   if (!objective && (!prompt || prompt.length > 40000)) fail(400, 'Enter the assignment prompt.');
   const values = [form.kind, title, prompt, due || null, level, encodedKeys, pdf, audio, audioType];

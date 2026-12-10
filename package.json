@@ -7,9 +7,10 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check catalog.js && node --check mock-packs.js && node --check public/catalog-admin.js && node --check oauth.js && node --check reading.js && node --check api/walker.js && node --check public/app.js && node --check public/reading-pdf.js && node --check scripts/build-assets.js",
+    "check": "node --check server.js && node --check catalog.js && node --check mock-packs.js && node --check public/catalog-admin.js && node --check oauth.js && node --check reading.js && node --check api/walker.js && node --check public/app.js && node --check public/reading-pdf.js && node --check public/html-test.js && node --check scripts/build-assets.js",
     "build": "node scripts/build-assets.js",
-    "prestart": "npm run build"
+    "prestart": "npm run build",
+    "test:html-import": "node --test scripts/test-html-import.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
