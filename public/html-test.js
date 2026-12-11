@@ -128,11 +128,7 @@ function standardReadingSections(lines, count) {
 
 // Standalone CDI exports hold their passages, numbered groups, and answer key in
 // data JSON. Project just that data into inert text, never mount the exported UI.
-function declarativeCdi(root, title) {
-  const script = [...root.querySelectorAll('script[type="application/json"]')].find(node => node.id === 'testData');
-  if (!script) return null;
-  let data;
-  try { data = JSON.parse(script.textContent); } catch { return null; }
+function declarativeCdi(data, title) {
   if (!Array.isArray(data?.parts) || data.parts.length !== 3 ||
       !data.key || typeof data.key !== 'object' || Array.isArray(data.key)) return null;
 
@@ -182,6 +178,103 @@ function declarativeCdi(root, title) {
   return { title, prompt, keys, sections };
 }
 
+
+// Some offline exam exports store structured questions in a JSON-compatible
+// JS declaration, with gap prompts in literal HTML templates. Read only the
+// data; never evaluate or mount the supplied scripts.
+function offlineReadingCdi(root) {
+  const scripts = [...root.querySelectorAll('script:not([src])')].map(node => node.textContent);
+  const declarations = scripts.flatMap(source =>
+    [...source.matchAll(/^[ \t]*(?:const|let|var)\s+testData\s*=\s*(?=\{)/gm)]
+      .map(match => ({ source, start: match.index + match[0].length })));
+  if (declarations.length !== 1) return null;
+  const { source, start } = declarations[0];
+  let depth = 0, quoted = false, escaped = false, end = start;
+  for (; end < source.length; end++) {
+    const char = source[end];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) break;
+  }
+  if (!/^\s*;/.test(source.slice(end + 1))) return null;
+  let data;
+  try { data = JSON.parse(source.slice(start, end + 1)); } catch { return null; }
+  if (!Array.isArray(data?.parts) || data.parts.length !== 3 ||
+      !data.parts.every(part => typeof part?.passage?.content === 'string' &&
+        typeof part.passage.title === 'string' && Array.isArray(part.questions) && part.questions.length)) return null;
+  const error = () => new Error('This offline HTML has questions the importer could not read safely. Upload a structured CDI HTML export.');
+  const markup = scripts.flatMap(script => [...script.matchAll(/\.innerHTML\s*=\s*\x60([\s\S]{1,24000}?)\r?\n[ \t]*\x60;/g)]
+    .map(match => {
+      const html = match[1].trim();
+      const range = /^<h[1-6]\b[^>]*>\s*Questions?\s+(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?\s*<\/h[1-6]>/i.exec(html);
+      return range ? { first: Number(range[1]), last: Number(range[2] || range[1]), body: html.slice(range[0].length) } : null;
+    }).filter(Boolean));
+  const esc = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const optionsOf = q => {
+    if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 20 ||
+        !q.options.every(o => typeof o?.value === 'string' && /^[A-Z]$/.test(o.value) &&
+          typeof o.label === 'string' && o.label.trim()) ||
+        new Set(q.options.map(o => o.value)).size !== q.options.length) throw error();
+    return q.options;
+  };
+  const key = Object.create(null);
+  const parts = [];
+  let next = 1;
+  for (const part of data.parts) {
+    const groups = [];
+    const runs = [];
+    for (const q of part.questions) {
+      if (q?.id !== next || ++next > 41 || !['GAP_FILL', 'TRUE_FALSE_NOT_GIVEN',
+        'YES_NO_NOT_GIVEN', 'MATCHING', 'MULTIPLE_CHOICE'].includes(q.type)) throw error();
+      if (q.type !== 'GAP_FILL' && (typeof q.text !== 'string' || !q.text.trim())) throw error();
+      if (runs.at(-1)?.[0].type === q.type) runs.at(-1).push(q);
+      else runs.push([q]);
+      key[q.id] = q.correctAnswer;
+    }
+    for (const run of runs) {
+      const first = run[0].id, last = run.at(-1).id, type = run[0].type;
+      const templates = markup.filter(m => m.first === first && m.last === last);
+      if (type === 'GAP_FILL') {
+        const exact = templates.flatMap(({ body }) => {
+          if (body.includes('${')) return [];
+          const seen = [];
+          const html = body.replace(/<span\b[^>]*\bdata-question=["'](\d{1,2})["'][^>]*>\s*<\/span>/gi, (_, number) => {
+            seen.push(Number(number));
+            return '{{' + number + '}}';
+          });
+          return seen.length === run.length && seen.every((n, i) => n === run[i].id) ? [html] : [];
+        });
+        if (exact.length !== 1) throw error();
+        groups.push({ start: first, end: last, html: exact[0] });
+        continue;
+      }
+      const intro = templates.length === 1 ? templates[0].body.split('${')[0] : '';
+      const row = q => '<p>' + q.id + '. ' + esc(q.text) + '</p>';
+      const choices = type === 'TRUE_FALSE_NOT_GIVEN' ? ['TRUE', 'FALSE', 'NOT GIVEN'] :
+        type === 'YES_NO_NOT_GIVEN' ? ['YES', 'NO', 'NOT GIVEN'] : optionsOf(run[0]).map(o => o.value);
+      const optionList = (options, punctuation = '. ') => options.map(o =>
+        '<p>' + esc(o.value) + punctuation + esc(o.label) + '</p>').join('');
+      if (type === 'MATCHING') {
+        const signature = q => JSON.stringify(optionsOf(q).map(({ value, label }) => [value, label]));
+        if (run.some(q => signature(q) !== signature(run[0]))) throw error();
+      }
+      if (type === 'MULTIPLE_CHOICE' && run.some(q =>
+        optionsOf(q).map(o => o.value).join('') !== choices.join(''))) throw error();
+      const html = intro + (type === 'MATCHING' ? optionList(optionsOf(run[0]), ' ') : '') +
+        run.map(q => row(q) + (type === 'MULTIPLE_CHOICE' ? optionList(optionsOf(q)) : '')).join('');
+      groups.push({ start: first, end: last, html, options: choices });
+    }
+    const passageHtml = [part.passage.intro, part.passage.content].filter(v => typeof v === 'string' && v.trim())
+      .flatMap(text => text.split(/\r?\n\s*\r?\n/)).map(text => '<p>' + text + '</p>').join('');
+    parts.push({ title: part.passage.title, passageHtml, groups });
+  }
+  return { parts, key };
+}
+
 export function parseHtmlTest(source) {
   if (typeof source !== 'string' || !source.trim() || source.length > 2 * 1024 * 1024) {
     throw new Error('Choose a non-empty HTML test up to 2 MB.');
@@ -193,7 +286,12 @@ export function parseHtmlTest(source) {
     throw new Error('This HTML redirects to another page. Upload the file containing the passages and questions.');
   }
   const title = (root.querySelector('title')?.textContent || root.querySelector('h1')?.textContent || '').trim().slice(0, 180);
-  const cdi = declarativeCdi(root, title);
+  const cdiScript = root.querySelector('script#testData[type="application/json"]');
+  let declarative;
+  if (cdiScript) {
+    try { declarative = JSON.parse(cdiScript.textContent); } catch { /* Try the other supported HTML formats. */ }
+  }
+  const cdi = declarativeCdi(declarative, title) ?? declarativeCdi(offlineReadingCdi(root), title);
   if (cdi) return cdi;
   const candidates = new Map();
   let count = 0;
